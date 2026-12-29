@@ -15,6 +15,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import org.lwjgl.glfw.GLFW;
 
@@ -33,12 +34,16 @@ public class ExampleModClient implements ClientModInitializer {
 	// Sozlamalar
 	private static String countText = "2";
 	private static String secondsText = "0.6";
-	private static boolean playersOnly = true;
+	private static boolean enabled = true;
+	private static boolean onPlayers = true;
+	private static boolean onMobs = false;
 
 	// Holat
 	private static int remaining = 0;
 	private static int ticksLeft = 0;
 	private static boolean holding = false;
+	private static boolean wasSprinting = false;
+	private static boolean resprint = false;
 
 	@Override
 	public void onInitializeClient() {
@@ -46,26 +51,32 @@ public class ExampleModClient implements ClientModInitializer {
 
 		KeyMapping.Category category = KeyMapping.Category.register(
 				Identifier.fromNamespaceAndPath("modid", "keyhelper"));
-		KeyMapping openR = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-				"Key Helper menyu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, category));
-		KeyMapping openShift = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-				"Key Helper menyu 2", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, category));
+		KeyMapping menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+				"Key Helper: Menyu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, category));
+		KeyMapping toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+				"Key Helper: ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, category));
 
-		// O'yinchini urganda ketma-ketlikni boshlash
+		// Urganda ketma-ketlikni boshlash
 		AttackEntityCallback.EVENT.register((player, level, hand, entity, hitResult) -> {
-			if (level.isClientSide() && player == Minecraft.getInstance().player
-					&& (!playersOnly || entity instanceof Player)) {
+			if (enabled && level.isClientSide() && player == Minecraft.getInstance().player
+					&& ((onPlayers && entity instanceof Player) || (onMobs && entity instanceof Mob))) {
 				start();
 			}
 			return InteractionResult.PASS;
 		});
 
-		ClientTickEvents.END_CLIENT_TICK.register(client -> {
-			boolean open = false;
-			while (openR.consumeClick()) open = true;
-			while (openShift.consumeClick()) open = true;
-			if (open && client.screen == null) {
-				client.setScreen(new HelperScreen());
+		ClientTickEvents.START_CLIENT_TICK.register(client -> {
+			while (toggleKey.consumeClick()) {
+				enabled = !enabled;
+				save();
+				if (!enabled) stop(client);
+				if (client.player != null) {
+					client.player.displayClientMessage(
+							Component.literal("Key Helper: " + onOff(enabled)), true);
+				}
+			}
+			while (menuKey.consumeClick()) {
+				if (client.screen == null) client.setScreen(new HelperScreen());
 			}
 			tick(client);
 		});
@@ -78,27 +89,68 @@ public class ExampleModClient implements ClientModInitializer {
 		remaining = getCount();
 		ticksLeft = 0;
 		holding = false;
+		Minecraft client = Minecraft.getInstance();
+		wasSprinting = client.player != null && client.player.isSprinting();
+	}
+
+	private static String onOff(boolean value) {
+		return value ? "ON" : "OFF";
+	}
+
+	// Klaviaturada tugma haqiqatan bosib turilganmi
+	private static boolean isHeld(Minecraft client, KeyMapping mapping) {
+		InputConstants.Key key = KeyBindingHelper.getBoundKeyOf(mapping);
+		if (key.getType() != InputConstants.Type.KEYSYM || key.getValue() < 0) return mapping.isDown();
+		return InputConstants.isKeyDown(client.getWindow(), key.getValue());
+	}
+
+	// S ni qo'yib yuborib, siz bosib turgan tugmalarni qaytarish
+	private static void release(Minecraft client) {
+		client.options.keyDown.setDown(isHeld(client, client.options.keyDown));
+		client.options.keyUp.setDown(isHeld(client, client.options.keyUp));
+		holding = false;
+		resprint = wasSprinting;
+	}
+
+	private static void stop(Minecraft client) {
+		if (holding) release(client);
+		remaining = 0;
 	}
 
 	private static void tick(Minecraft client) {
+		// Yugurayotgan bo'lsangiz, S dan keyin yugurishni davom ettirish
+		if (resprint && !holding) {
+			resprint = false;
+			if (client.player != null && client.options.keyUp.isDown()
+					&& client.player.getFoodData().getFoodLevel() > 6
+					&& !client.player.isShiftKeyDown() && !client.player.isUsingItem()) {
+				client.player.setSprinting(true);
+			}
+		}
+
 		if (remaining <= 0) return;
 
 		// Menyu ochilsa yoki o'yindan chiqilsa, to'xtatish
 		if (client.player == null || client.screen != null) {
-			if (holding) client.options.keyDown.setDown(false);
-			remaining = 0;
-			holding = false;
+			stop(client);
 			return;
 		}
 
-		if (ticksLeft > 0 && --ticksLeft > 0) return;
+		if (ticksLeft > 0 && --ticksLeft > 0) {
+			// S bosilgan paytda W halaqit bermasin
+			if (holding) {
+				client.options.keyUp.setDown(false);
+				client.options.keyDown.setDown(true);
+			}
+			return;
+		}
 
 		if (holding) {
-			client.options.keyDown.setDown(false); // S ni qo'yib yuborish
-			holding = false;
+			release(client);
 			remaining--;
 			ticksLeft = GAP_TICKS;
 		} else {
+			client.options.keyUp.setDown(false); // W vaqtincha qo'yiladi
 			client.options.keyDown.setDown(true); // S ni bosish
 			holding = true;
 			ticksLeft = getHoldTicks();
@@ -130,7 +182,9 @@ public class ExampleModClient implements ClientModInitializer {
 			p.load(reader);
 			countText = p.getProperty("count", countText);
 			secondsText = p.getProperty("seconds", secondsText);
-			playersOnly = Boolean.parseBoolean(p.getProperty("playersOnly", "true"));
+			enabled = Boolean.parseBoolean(p.getProperty("enabled", "true"));
+			onPlayers = Boolean.parseBoolean(p.getProperty("players", "true"));
+			onMobs = Boolean.parseBoolean(p.getProperty("mobs", "false"));
 		} catch (IOException e) {
 			System.err.println("Key Helper: sozlamani o'qib bo'lmadi: " + e.getMessage());
 		}
@@ -140,7 +194,9 @@ public class ExampleModClient implements ClientModInitializer {
 		Properties p = new Properties();
 		p.setProperty("count", countText);
 		p.setProperty("seconds", secondsText);
-		p.setProperty("playersOnly", String.valueOf(playersOnly));
+		p.setProperty("enabled", String.valueOf(enabled));
+		p.setProperty("players", String.valueOf(onPlayers));
+		p.setProperty("mobs", String.valueOf(onMobs));
 		try (Writer writer = Files.newBufferedWriter(CONFIG)) {
 			p.store(writer, "Key Helper");
 		} catch (IOException e) {
@@ -156,7 +212,7 @@ public class ExampleModClient implements ClientModInitializer {
 		@Override
 		protected void init() {
 			int x = width / 2 - 100;
-			int y = height / 2 - 70;
+			int y = height / 2 - 90;
 
 			// Necha marta: faqat butun raqam
 			EditBox countBox = new EditBox(font, x, y + 12, 200, 20, Component.literal("Necha marta"));
@@ -174,24 +230,34 @@ public class ExampleModClient implements ClientModInitializer {
 			secondsBox.setResponder(s -> secondsText = s);
 			addRenderableWidget(secondsBox);
 
-			addRenderableWidget(Button.builder(targetLabel(), button -> {
-				playersOnly = !playersOnly;
-				button.setMessage(targetLabel());
+			addRenderableWidget(Button.builder(label("Mod", enabled), button -> {
+				enabled = !enabled;
+				button.setMessage(label("Mod", enabled));
 			}).bounds(x, y + 82, 200, 20).build());
 
+			addRenderableWidget(Button.builder(label("O'yinchi", onPlayers), button -> {
+				onPlayers = !onPlayers;
+				button.setMessage(label("O'yinchi", onPlayers));
+			}).bounds(x, y + 106, 200, 20).build());
+
+			addRenderableWidget(Button.builder(label("Mob", onMobs), button -> {
+				onMobs = !onMobs;
+				button.setMessage(label("Mob", onMobs));
+			}).bounds(x, y + 130, 200, 20).build());
+
 			addRenderableWidget(Button.builder(Component.literal("Saqlash"), button -> onClose())
-					.bounds(x, y + 108, 200, 20).build());
+					.bounds(x, y + 158, 200, 20).build());
 		}
 
-		private Component targetLabel() {
-			return Component.literal(playersOnly ? "Nishon: faqat o'yinchi" : "Nishon: hamma mob");
+		private Component label(String name, boolean value) {
+			return Component.literal(name + ": " + onOff(value));
 		}
 
 		@Override
 		public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
 			super.render(graphics, mouseX, mouseY, delta);
 			int x = width / 2 - 100;
-			int y = height / 2 - 70;
+			int y = height / 2 - 90;
 			graphics.drawCenteredString(font, title, width / 2, y - 18, 0xFFFFFFFF);
 			graphics.drawString(font, "Necha marta:", x, y, 0xFFFFFFFF);
 			graphics.drawString(font, "Necha soniya:", x, y + 40, 0xFFFFFFFF);
