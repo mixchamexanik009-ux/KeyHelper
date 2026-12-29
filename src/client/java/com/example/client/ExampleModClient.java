@@ -45,7 +45,7 @@ public class ExampleModClient implements ClientModInitializer {
 	private static boolean onPlayers = true;
 	private static boolean onMobs = false;
 
-	// Stat bo'limi
+	// Stat bo'limi (Key Helper dan mustaqil ishlaydi)
 	private static boolean statOn = false;
 	private static int range = 3;       // 3-6 blok
 	private static int speed = 18;      // 0-100, tickiga (1/20 soniya) necha gradus
@@ -63,13 +63,13 @@ public class ExampleModClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		load();
 
+		// Minecraft: Options -> Controls -> Key Binds bo'limidan o'zgartirish mumkin
 		KeyMapping.Category category = KeyMapping.Category.register(
 				Identifier.fromNamespaceAndPath("modid", "keyhelper"));
 		KeyMapping menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"Key Helper: Menyu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, category));
 		KeyMapping toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"Key Helper: ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, category));
-
 		KeyMapping statKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"Key Helper: Stat ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_J, category));
 
@@ -77,7 +77,7 @@ public class ExampleModClient implements ClientModInitializer {
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("modid", "stat"),
 				(graphics, deltaTracker) -> lookAtTarget(Minecraft.getInstance()));
 
-		// Urganda ketma-ketlikni boshlash
+		// Urganda Key Helper ketma-ketligini boshlash (faqat R ON bo'lganda)
 		AttackEntityCallback.EVENT.register((player, level, hand, entity, hitResult) -> {
 			if (enabled && level.isClientSide() && player == Minecraft.getInstance().player
 					&& ((onPlayers && entity instanceof Player) || (onMobs && entity instanceof Mob))) {
@@ -111,14 +111,14 @@ public class ExampleModClient implements ClientModInitializer {
 		});
 	}
 
-	// Mob va o'yinchilarga (server/multiplayerda ham) silliq burilish.
-	// Serverda ishlashi uchun menyuda "Serverda: ON" bo'lishi kerak.
+	// Stat: Key Helper (R) dan mustaqil ishlaydi.
+	// J bosib yoqilsa, Mob / O'yinchilar va Serverda sozlamasiga qarab darhol ishlaydi.
 	private static void lookAtTarget(Minecraft client) {
 		long now = System.nanoTime();
 		float seconds = Math.min((now - lastFrame) / 1_000_000_000f, 0.05f);
 		lastFrame = now;
 
-		if (!enabled || !statOn || (!onMobs && !onPlayers) || speed <= 0) return;
+		if (!statOn || (!onMobs && !onPlayers) || speed <= 0) return;
 		LocalPlayer player = client.player;
 		if (player == null || client.level == null || client.screen != null) return;
 		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
