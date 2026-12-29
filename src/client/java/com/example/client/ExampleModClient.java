@@ -4,19 +4,25 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
@@ -25,6 +31,7 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.function.IntConsumer;
 
 public class ExampleModClient implements ClientModInitializer {
 	// Ikki bosish orasidagi tanaffus (tick). 20 tick = 1 soniya.
@@ -37,6 +44,13 @@ public class ExampleModClient implements ClientModInitializer {
 	private static boolean enabled = true;
 	private static boolean onPlayers = true;
 	private static boolean onMobs = false;
+
+	// Stat bo'limi
+	private static boolean statOn = false;
+	private static int range = 3;       // 3-6 blok
+	private static int speed = 18;      // 0-100, tickiga (1/20 soniya) necha gradus
+	private static boolean onServer = false; // ruxsat beradigan serverlar uchun
+	private static long lastFrame = 0;
 
 	// Holat
 	private static int remaining = 0;
@@ -55,6 +69,13 @@ public class ExampleModClient implements ClientModInitializer {
 				"Key Helper: Menyu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, category));
 		KeyMapping toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"Key Helper: ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, category));
+
+		KeyMapping statKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+				"Key Helper: Stat ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_J, category));
+
+		// Har bir kadrda silliq burilish (mob va o'yinchilarga)
+		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("modid", "stat"),
+				(graphics, deltaTracker) -> lookAtTarget(Minecraft.getInstance()));
 
 		// Urganda ketma-ketlikni boshlash
 		AttackEntityCallback.EVENT.register((player, level, hand, entity, hitResult) -> {
@@ -75,6 +96,14 @@ public class ExampleModClient implements ClientModInitializer {
 							Component.literal("Key Helper: " + onOff(enabled)), true);
 				}
 			}
+			while (statKey.consumeClick()) {
+				statOn = !statOn;
+				save();
+				if (client.player != null) {
+					client.player.displayClientMessage(
+							Component.literal("Stat: " + onOff(statOn)), true);
+				}
+			}
 			while (menuKey.consumeClick()) {
 				if (client.screen == null) client.setScreen(new HelperScreen());
 			}
@@ -82,6 +111,44 @@ public class ExampleModClient implements ClientModInitializer {
 		});
 	}
 
+	// Mob va o'yinchilarga (server/multiplayerda ham) silliq burilish.
+	// Serverda ishlashi uchun menyuda "Serverda: ON" bo'lishi kerak.
+	private static void lookAtTarget(Minecraft client) {
+		long now = System.nanoTime();
+		float seconds = Math.min((now - lastFrame) / 1_000_000_000f, 0.05f);
+		lastFrame = now;
+
+		if (!enabled || !statOn || (!onMobs && !onPlayers) || speed <= 0) return;
+		LocalPlayer player = client.player;
+		if (player == null || client.level == null || client.screen != null) return;
+		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
+		if (!ownWorld && !onServer) return;
+
+		// Masofa ichidagi, ko'rinib turgan eng yaqin nishon (mob yoki o'yinchi)
+		LivingEntity target = null;
+		double best = range;
+		for (LivingEntity entity : client.level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range))) {
+			if (entity == player) continue;
+			boolean allowed = (onMobs && entity instanceof Mob) || (onPlayers && entity instanceof Player);
+			if (!allowed) continue;
+			if (entity instanceof Player other && other.isSpectator()) continue;
+
+			double distance = player.distanceTo(entity);
+			if (entity.isAlive() && !entity.isInvisible() && distance <= best && player.hasLineOfSight(entity)) {
+				target = entity;
+				best = distance;
+			}
+		}
+		if (target == null) return;
+
+		Vec3 diff = target.getBoundingBox().getCenter().subtract(player.getEyePosition());
+		float yaw = (float) Math.toDegrees(Math.atan2(diff.z, diff.x)) - 90f;
+		float pitch = (float) -Math.toDegrees(Math.atan2(diff.y, Math.hypot(diff.x, diff.z)));
+		float step = speed * 20f * seconds;
+
+		player.setYRot(player.getYRot() + Mth.clamp(Mth.wrapDegrees(yaw - player.getYRot()), -step, step));
+		player.setXRot(player.getXRot() + Mth.clamp(pitch - player.getXRot(), -step, step));
+	}
 	private static void start() {
 		// Ketma-ketlik tugamaguncha yangi zarba hisobga olinmaydi
 		if (remaining > 0) return;
@@ -185,6 +252,14 @@ public class ExampleModClient implements ClientModInitializer {
 			enabled = Boolean.parseBoolean(p.getProperty("enabled", "true"));
 			onPlayers = Boolean.parseBoolean(p.getProperty("players", "true"));
 			onMobs = Boolean.parseBoolean(p.getProperty("mobs", "false"));
+			statOn = Boolean.parseBoolean(p.getProperty("stat", "false"));
+			onServer = Boolean.parseBoolean(p.getProperty("server", "false"));
+			try {
+				range = Mth.clamp(Integer.parseInt(p.getProperty("range", "3")), 3, 6);
+				speed = Mth.clamp(Integer.parseInt(p.getProperty("speed", "18")), 0, 100);
+			} catch (NumberFormatException e) {
+				System.err.println("Key Helper: stat sozlamasi noto'g'ri, standart qiymat olinadi");
+			}
 		} catch (IOException e) {
 			System.err.println("Key Helper: sozlamani o'qib bo'lmadi: " + e.getMessage());
 		}
@@ -197,13 +272,16 @@ public class ExampleModClient implements ClientModInitializer {
 		p.setProperty("enabled", String.valueOf(enabled));
 		p.setProperty("players", String.valueOf(onPlayers));
 		p.setProperty("mobs", String.valueOf(onMobs));
+		p.setProperty("stat", String.valueOf(statOn));
+		p.setProperty("server", String.valueOf(onServer));
+		p.setProperty("range", String.valueOf(range));
+		p.setProperty("speed", String.valueOf(speed));
 		try (Writer writer = Files.newBufferedWriter(CONFIG)) {
 			p.store(writer, "Key Helper");
 		} catch (IOException e) {
 			System.err.println("Key Helper: sozlamani saqlab bo'lmadi: " + e.getMessage());
 		}
 	}
-
 	private static class HelperScreen extends Screen {
 		HelperScreen() {
 			super(Component.literal("Key Helper"));
@@ -247,6 +325,10 @@ public class ExampleModClient implements ClientModInitializer {
 
 			addRenderableWidget(Button.builder(Component.literal("Saqlash"), button -> onClose())
 					.bounds(x, y + 158, 200, 20).build());
+
+			addRenderableWidget(Button.builder(Component.literal("Stat bo'limi"),
+							button -> minecraft.setScreen(new StatScreen()))
+					.bounds(x, y + 182, 200, 20).build());
 		}
 
 		private Component label(String name, boolean value) {
@@ -261,6 +343,93 @@ public class ExampleModClient implements ClientModInitializer {
 			graphics.drawCenteredString(font, title, width / 2, y - 18, 0xFFFFFFFF);
 			graphics.drawString(font, "Necha marta:", x, y, 0xFFFFFFFF);
 			graphics.drawString(font, "Necha soniya:", x, y + 40, 0xFFFFFFFF);
+		}
+
+		@Override
+		public void removed() {
+			save();
+		}
+
+		@Override
+		public boolean isPauseScreen() {
+			return false;
+		}
+	}
+
+	// Music sozlamalaridagi kabi suriladigan slayder
+	private static class IntSlider extends AbstractSliderButton {
+		private final String name;
+		private final int min;
+		private final int max;
+		private final IntConsumer setter;
+
+		IntSlider(int x, int y, String name, int min, int max, int current, IntConsumer setter) {
+			super(x, y, 200, 20, Component.empty(), (current - min) / (double) (max - min));
+			this.name = name;
+			this.min = min;
+			this.max = max;
+			this.setter = setter;
+			updateMessage();
+		}
+
+		private int current() {
+			return min + (int) Math.round(value * (max - min));
+		}
+
+		@Override
+		protected void updateMessage() {
+			setMessage(Component.literal(name + ": " + current()));
+		}
+
+		@Override
+		protected void applyValue() {
+			setter.accept(current());
+		}
+	}
+
+	private static class StatScreen extends Screen {
+		StatScreen() {
+			super(Component.literal("Stat"));
+		}
+
+		@Override
+		protected void init() {
+			int x = width / 2 - 100;
+			int y = height / 2 - 64;
+
+			addRenderableWidget(Button.builder(Component.literal("Stat: " + onOff(statOn)), button -> {
+				statOn = !statOn;
+				button.setMessage(Component.literal("Stat: " + onOff(statOn)));
+			}).bounds(x, y, 200, 20).build());
+
+			addRenderableWidget(new IntSlider(x, y + 26, "Masofa", 3, 6, range, v -> range = v));
+			addRenderableWidget(new IntSlider(x, y + 52, "Tezlik", 0, 100, speed, v -> speed = v));
+
+			// Mob va O'yinchilar tugmalari yonma-yon (ON/OFF)
+			addRenderableWidget(Button.builder(Component.literal("Mob: " + onOff(onMobs)), button -> {
+				onMobs = !onMobs;
+				button.setMessage(Component.literal("Mob: " + onOff(onMobs)));
+			}).bounds(x, y + 78, 98, 20).build());
+
+			addRenderableWidget(Button.builder(Component.literal("O'yinchilar: " + onOff(onPlayers)), button -> {
+				onPlayers = !onPlayers;
+				button.setMessage(Component.literal("O'yinchilar: " + onOff(onPlayers)));
+			}).bounds(x + 102, y + 78, 98, 20).build());
+
+			addRenderableWidget(Button.builder(Component.literal("Serverda: " + onOff(onServer)), button -> {
+				onServer = !onServer;
+				button.setMessage(Component.literal("Serverda: " + onOff(onServer)));
+			}).bounds(x, y + 104, 200, 20).build());
+
+			addRenderableWidget(Button.builder(Component.literal("Orqaga"),
+							button -> minecraft.setScreen(new HelperScreen()))
+					.bounds(x, y + 134, 200, 20).build());
+		}
+
+		@Override
+		public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+			super.render(graphics, mouseX, mouseY, delta);
+			graphics.drawCenteredString(font, title, width / 2, height / 2 - 82, 0xFFFFFFFF);
 		}
 
 		@Override
