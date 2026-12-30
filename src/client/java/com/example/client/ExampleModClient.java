@@ -17,6 +17,11 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.util.StringDecomposer;
+import net.minecraft.world.inventory.ClickType;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.ItemTags;
@@ -65,6 +70,18 @@ public class ExampleModClient implements ClientModInitializer {
 	private static boolean shash = false; // qalqon bilan urish (faqat Naykl ON bo'lsa)
 	private static final float HIT_CHARGE = 0.85f; // oddiy zarba
 	private static final float CRIT_CHARGE = 0.9f; // crit uchun 90% dan yuqori shart (o'yin qoidasi)
+
+	// Stuk (qalqon sindirish): 0 = OFF, 1 = ON (faqat Stat ON bo'lsa), 2 = EN (Stat shart emas)
+	private static int stuk = 0;
+	private static int stukStep = 0;      // 0 = bo'sh, 1 = urish, 2 = qaytarish
+	private static int stukPrevSlot = -1; // hotbarda almashtirilgan bo'lsa, eski slot
+	private static int stukSwapSlot = -1; // inventardan olingan bo'lsa, boltaning joyi
+	private static int stukSwapHotbar = 0;
+	private static int stukDelay = 0;
+
+	// Berkit: nik faqat sizning ekraningizda o'zgaradi
+	private static boolean berkit = false;
+	private static String berkitText = "";
 
 	private static KeyMapping menuKey;
 	private static KeyMapping toggleKey;
@@ -141,7 +158,7 @@ public class ExampleModClient implements ClientModInitializer {
 				}
 				if (menuPressed) client.setScreen(new HelperScreen());
 			}
-			naykl(client);
+			if (!stuk(client)) naykl(client); // Stuk ishlayotganda Naykl kutadi
 			tick(client);
 		});
 	}
@@ -229,6 +246,141 @@ public class ExampleModClient implements ClientModInitializer {
 		player.swing(InteractionHand.MAIN_HAND);
 	}
 
+	// true qaytarsa, Stuk hozir band
+	private static boolean stuk(Minecraft client) {
+		LocalPlayer player = client.player;
+		if (player == null || client.level == null || client.gameMode == null) {
+			stukStep = 0;
+			return false;
+		}
+		if (stukDelay > 0) stukDelay--;
+
+		if (stukStep == 1) {
+			Player target = blockingTarget(client);
+			if (client.screen == null && target != null) {
+				if (player.isUsingItem()) client.gameMode.releaseUsingItem(player);
+				client.gameMode.attack(player, target);
+				player.swing(InteractionHand.MAIN_HAND);
+			}
+			stukStep = 2;
+			return true;
+		}
+		if (stukStep == 2) {
+			if (stukSwapSlot >= 0) {
+				if (player.containerMenu != player.inventoryMenu) return true; // sandiq yopilguncha kutamiz
+				swap(client, stukSwapSlot, stukSwapHotbar);
+			} else if (stukPrevSlot >= 0) {
+				player.getInventory().setSelectedSlot(stukPrevSlot);
+			}
+			stukSwapSlot = -1;
+			stukPrevSlot = -1;
+			stukStep = 0;
+			stukDelay = 10;
+			return true;
+		}
+
+		if (stuk == 0 || (stuk == 1 && !statOn) || stukDelay > 0) return false;
+		if (client.screen != null || player.isSpectator() || player.containerMenu != player.inventoryMenu) return false;
+		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
+		if (!ownWorld && !onServer) return false;
+		if (player.isUsingItem() && !player.getUseItem().is(Items.SHIELD)) return false;
+		if (blockingTarget(client) == null) return false;
+
+		int selected = player.getInventory().getSelectedSlot();
+		if (!player.getMainHandItem().is(ItemTags.AXES)) {
+			int axe = -1;
+			for (int i = 0; i < 36; i++) { // 0-8 hotbar, 9-35 inventar
+				if (player.getInventory().getItem(i).is(ItemTags.AXES)) {
+					axe = i;
+					break;
+				}
+			}
+			if (axe < 0) return false;
+			if (axe < 9) {
+				stukPrevSlot = selected;
+				player.getInventory().setSelectedSlot(axe);
+			} else {
+				stukSwapSlot = axe;
+				stukSwapHotbar = selected;
+				swap(client, axe, selected);
+			}
+		}
+		stukStep = 1;
+		return true;
+	}
+
+	// Nishondagi qalqon ko'targan o'yinchi
+	private static Player blockingTarget(Minecraft client) {
+		if (client.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof Player target
+				&& target.isAlive() && !target.isSpectator() && target.isBlocking()) {
+			return target;
+		}
+		return null;
+	}
+
+	// Inventarni ochmasdan inventar sloti bilan hotbar slotini almashtirish
+	private static void swap(Minecraft client, int slot, int hotbar) {
+		client.gameMode.handleInventoryMouseClick(
+				client.player.inventoryMenu.containerId, slot, hotbar, ClickType.SWAP, client.player);
+	}
+
+	private static String stukText() {
+		return stuk == 0 ? "\u00a7cOFF" : stuk == 1 ? "\u00a7aON" : "\u00a7eEN";
+	}
+
+	// Ekranda chiqadigan matndagi nikingizni almashtiradi, har harf rangi saqlanadi
+	public static FormattedText hideNick(FormattedText text) {
+		if (!berkit || berkitText.isBlank()) return text;
+		String nick = Minecraft.getInstance().getUser().getName();
+		String plain = text.getString();
+		if (nick.isEmpty() || !plain.toLowerCase().contains(nick.substring(0, 1).toLowerCase())) return text;
+
+		StringBuilder chars = new StringBuilder();
+		java.util.List<Style> styles = new java.util.ArrayList<>();
+		StringDecomposer.iterateFormatted(text, Style.EMPTY, (index, style, codePoint) -> {
+			chars.appendCodePoint(codePoint);
+			while (styles.size() < chars.length()) styles.add(style);
+			return true;
+		});
+
+		String all = chars.toString();
+		MutableComponent result = Component.empty();
+		int from = 0;
+		boolean found = false;
+		for (int i = 0; i + nick.length() <= all.length(); i++) {
+			int end = i + nick.length();
+			if (!all.regionMatches(true, i, nick, 0, nick.length())
+					|| (i > 0 && isNameChar(all.charAt(i - 1)))
+					|| (end < all.length() && isNameChar(all.charAt(end)))) continue;
+			append(result, all, styles, from, i);
+			// Gradient (olov va h.k.) ranglar yangi nikka cho'ziladi
+			for (int k = 0; k < berkitText.length(); k++) {
+				Style style = styles.get(i + k * nick.length() / berkitText.length());
+				result.append(Component.literal(String.valueOf(berkitText.charAt(k))).setStyle(style));
+			}
+			from = end;
+			i = end - 1;
+			found = true;
+		}
+		if (!found) return text;
+		append(result, all, styles, from, all.length());
+		return result;
+	}
+
+	private static boolean isNameChar(char c) {
+		return Character.isLetterOrDigit(c) || c == '_';
+	}
+
+	private static void append(MutableComponent result, String all, java.util.List<Style> styles, int from, int to) {
+		int start = from;
+		for (int i = from + 1; i <= to; i++) {
+			if (i == to || !styles.get(i).equals(styles.get(start))) {
+				result.append(Component.literal(all.substring(start, i)).setStyle(styles.get(start)));
+				start = i;
+			}
+		}
+	}
+
 	private static boolean isWeapon(ItemStack stack) {
 		return stack.is(ItemTags.SWORDS) || stack.is(ItemTags.AXES) || stack.is(ItemTags.PICKAXES)
 				|| stack.is(ItemTags.SHOVELS) || stack.is(ItemTags.HOES)
@@ -247,7 +399,7 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	private static String onOff(boolean value) {
-		return value ? "ON" : "OFF";
+		return value ? "\u00a7aON" : "\u00a7cOFF";
 	}
 
 	// Klaviaturada tugma haqiqatan bosib turilganmi
@@ -353,6 +505,9 @@ public class ExampleModClient implements ClientModInitializer {
 			onServer = Boolean.parseBoolean(p.getProperty("server", "false"));
 			naykl = Boolean.parseBoolean(p.getProperty("naykl", "false"));
 			shash = Boolean.parseBoolean(p.getProperty("shash", "false"));
+			berkit = Boolean.parseBoolean(p.getProperty("berkit", "false"));
+			berkitText = p.getProperty("berkitText", "");
+			stuk = "ON".equals(p.getProperty("stuk")) ? 1 : "EN".equals(p.getProperty("stuk")) ? 2 : 0;
 			try {
 				range = Mth.clamp(Integer.parseInt(p.getProperty("range", "3")), 3, 6);
 				speed = Mth.clamp(Integer.parseInt(p.getProperty("speed", "18")), 0, 100);
@@ -375,6 +530,9 @@ public class ExampleModClient implements ClientModInitializer {
 		p.setProperty("server", String.valueOf(onServer));
 		p.setProperty("naykl", String.valueOf(naykl));
 		p.setProperty("shash", String.valueOf(shash));
+		p.setProperty("berkit", String.valueOf(berkit));
+		p.setProperty("berkitText", berkitText);
+		p.setProperty("stuk", stuk == 1 ? "ON" : stuk == 2 ? "EN" : "OFF");
 		p.setProperty("range", String.valueOf(range));
 		p.setProperty("speed", String.valueOf(speed));
 		try (Writer writer = Files.newBufferedWriter(CONFIG)) {
@@ -412,20 +570,32 @@ public class ExampleModClient implements ClientModInitializer {
 			secondsBox.setResponder(s -> secondsText = s);
 			addRenderableWidget(secondsBox);
 
-			// Chap tepada: bindlar va Naykl
 			int side = Math.max(80, Math.min(140, width / 2 - 110));
+
+			// O'ng tepada: bindlar
 			addBindButton("Menyu", menuKey, 18, side);
 			addBindButton("Helper", toggleKey, 42, side);
 			addBindButton("Stat", statKey, 66, side);
 			addBindButton("Naykl", nayklKey, 90, side);
+
+			// Chap tomonda: funksiyalar
 			addRenderableWidget(Button.builder(label("Naykl", naykl), button -> {
 				naykl = !naykl;
 				button.setMessage(label("Naykl", naykl));
-			}).bounds(6, 120, side, 20).build());
+			}).bounds(6, 18, side, 20).build());
 			addRenderableWidget(Button.builder(label("Shash", shash), button -> {
 				shash = !shash;
 				button.setMessage(label("Shash", shash));
-			}).bounds(6, 144, side, 20).build());
+			}).bounds(6, 42, side, 20).build());
+			addRenderableWidget(Button.builder(Component.literal("Stuk: " + stukText()), button -> {
+				stuk = (stuk + 1) % 3;
+				button.setMessage(Component.literal("Stuk: " + stukText()));
+			}).bounds(6, 66, side, 20).build());
+
+			// Chap pastda: Berkit bo'limi
+			addRenderableWidget(Button.builder(label("Berkit", berkit),
+							button -> minecraft.setScreen(new BerkitScreen()))
+					.bounds(6, height - 26, side, 20).build());
 
 			addRenderableWidget(Button.builder(label("Mod", enabled), button -> {
 				enabled = !enabled;
@@ -457,7 +627,7 @@ public class ExampleModClient implements ClientModInitializer {
 			addRenderableWidget(Button.builder(text, button -> {
 				waiting = mapping;
 				rebuildWidgets();
-			}).bounds(6, y, side, 20).build());
+			}).bounds(width - side - 6, y, side, 20).build());
 		}
 
 		@Override
@@ -484,9 +654,53 @@ public class ExampleModClient implements ClientModInitializer {
 			int x = width / 2 - 100;
 			int y = height / 2 - 90;
 			graphics.drawCenteredString(font, title, width / 2, y - 18, 0xFFFFFFFF);
-			graphics.drawString(font, "Bindlar:", 6, 6, 0xFFFFFFFF);
+			int side = Math.max(80, Math.min(140, width / 2 - 110));
+			graphics.drawString(font, "Bindlar:", width - side - 6, 6, 0xFFFFFFFF);
 			graphics.drawString(font, "Necha marta:", x, y, 0xFFFFFFFF);
 			graphics.drawString(font, "Necha soniya:", x, y + 40, 0xFFFFFFFF);
+		}
+
+		@Override
+		public void removed() {
+			save();
+		}
+
+		@Override
+		public boolean isPauseScreen() {
+			return false;
+		}
+	}
+
+	private static class BerkitScreen extends Screen {
+		BerkitScreen() {
+			super(Component.literal("Berkit"));
+		}
+
+		@Override
+		protected void init() {
+			int x = width / 2 - 100;
+			int y = height / 2 - 40;
+
+			addRenderableWidget(Button.builder(Component.literal("Berkit: " + onOff(berkit)), button -> {
+				berkit = !berkit;
+				button.setMessage(Component.literal("Berkit: " + onOff(berkit)));
+			}).bounds(x, y, 200, 20).build());
+
+			EditBox nameBox = new EditBox(font, x, y + 26, 200, 20, Component.literal("Yangi nik"));
+			nameBox.setMaxLength(32);
+			nameBox.setValue(berkitText);
+			nameBox.setResponder(value -> berkitText = value);
+			addRenderableWidget(nameBox);
+
+			addRenderableWidget(Button.builder(Component.literal("Orqaga"),
+							button -> minecraft.setScreen(new HelperScreen()))
+					.bounds(x, y + 56, 200, 20).build());
+		}
+
+		@Override
+		public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+			super.render(graphics, mouseX, mouseY, delta);
+			graphics.drawCenteredString(font, title, width / 2, height / 2 - 58, 0xFFFFFFFF);
 		}
 
 		@Override
