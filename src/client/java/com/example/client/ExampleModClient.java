@@ -14,14 +14,22 @@ import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -52,6 +60,20 @@ public class ExampleModClient implements ClientModInitializer {
 	private static boolean onServer = false; // ruxsat beradigan serverlar uchun
 	private static long lastFrame = 0;
 
+	// Naykl
+	private static boolean naykl = false;
+	private static boolean shash = false; // qalqon bilan urish (faqat Naykl ON bo'lsa)
+	private static final float HIT_CHARGE = 0.85f; // oddiy zarba
+	private static final float CRIT_CHARGE = 0.9f; // crit uchun 90% dan yuqori shart (o'yin qoidasi)
+
+	private static KeyMapping menuKey;
+	private static KeyMapping toggleKey;
+	private static KeyMapping statKey;
+	private static KeyMapping nayklKey;
+
+	// Bir xil klavishli bindlar hammasi ishlashi uchun holatni o'zimiz kuzatamiz
+	private static final java.util.Set<KeyMapping> down = new java.util.HashSet<>();
+
 	// Holat
 	private static int remaining = 0;
 	private static int ticksLeft = 0;
@@ -66,12 +88,14 @@ public class ExampleModClient implements ClientModInitializer {
 		// Minecraft: Options -> Controls -> Key Binds bo'limidan o'zgartirish mumkin
 		KeyMapping.Category category = KeyMapping.Category.register(
 				Identifier.fromNamespaceAndPath("modid", "keyhelper"));
-		KeyMapping menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+		menuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"Key Helper: Menyu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, category));
-		KeyMapping toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+		toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"Key Helper: ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, category));
-		KeyMapping statKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+		statKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"Key Helper: Stat ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_J, category));
+		nayklKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+				"Key Helper: Naykl ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_N, category));
 
 		// Har bir kadrda silliq burilish (mob va o'yinchilarga)
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("modid", "stat"),
@@ -87,26 +111,37 @@ public class ExampleModClient implements ClientModInitializer {
 		});
 
 		ClientTickEvents.START_CLIENT_TICK.register(client -> {
-			while (toggleKey.consumeClick()) {
-				enabled = !enabled;
-				save();
-				if (!enabled) stop(client);
-				if (client.player != null) {
-					client.player.displayClientMessage(
-							Component.literal("Key Helper: " + onOff(enabled)), true);
+			// Har birini alohida tekshiramiz (bitta klavishga bir nechtasi bo'lishi mumkin)
+			boolean togglePressed = pressed(client, toggleKey);
+			boolean statPressed = pressed(client, statKey);
+			boolean nayklPressed = pressed(client, nayklKey);
+			boolean menuPressed = pressed(client, menuKey);
+
+			if (client.screen == null && client.player != null) {
+				java.util.List<String> messages = new java.util.ArrayList<>();
+				// Birga bosilganlar bir xil holatga o'tadi: bittasi OFF bo'lsa hammasi ON, aks holda hammasi OFF
+				boolean turnOn = (togglePressed && !enabled) || (statPressed && !statOn) || (nayklPressed && !naykl);
+				if (togglePressed) {
+					enabled = turnOn;
+					if (!enabled) stop(client);
+					messages.add("Key Helper: " + onOff(enabled));
 				}
-			}
-			while (statKey.consumeClick()) {
-				statOn = !statOn;
-				save();
-				if (client.player != null) {
-					client.player.displayClientMessage(
-							Component.literal("Stat: " + onOff(statOn)), true);
+				if (statPressed) {
+					statOn = turnOn;
+					messages.add("Stat: " + onOff(statOn));
 				}
+				if (nayklPressed) {
+					naykl = turnOn;
+					messages.add("Naykl: " + onOff(naykl));
+				}
+				if (!messages.isEmpty()) {
+					save();
+					client.player.displayClientMessage(
+							Component.literal(String.join(" | ", messages)), true);
+				}
+				if (menuPressed) client.setScreen(new HelperScreen());
 			}
-			while (menuKey.consumeClick()) {
-				if (client.screen == null) client.setScreen(new HelperScreen());
-			}
+			naykl(client);
 			tick(client);
 		});
 	}
@@ -149,6 +184,57 @@ public class ExampleModClient implements ClientModInitializer {
 		player.setYRot(player.getYRot() + Mth.clamp(Mth.wrapDegrees(yaw - player.getYRot()), -step, step));
 		player.setXRot(player.getXRot() + Mth.clamp(pitch - player.getXRot(), -step, step));
 	}
+
+	// Nishon mob/o'yinchida bo'lsa, o'zi uradi
+	private static void naykl(Minecraft client) {
+		if (!naykl) return;
+		LocalPlayer player = client.player;
+		if (player == null || client.level == null || client.gameMode == null || client.screen != null) return;
+		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
+		if (!ownWorld && !onServer) return;
+		if (player.isSpectator() || !isWeapon(player.getMainHandItem())) return;
+
+		if (!(client.hitResult instanceof EntityHitResult hit)) return;
+		if (!(hit.getEntity() instanceof LivingEntity target) || !target.isAlive()) return;
+		if (!((onMobs && target instanceof Mob) || (onPlayers && target instanceof Player))) return;
+
+		// Ovqat, kamon va h.k. ishlatilayotganda urmaydi. Qalqon: faqat Shash ON bo'lsa
+		boolean blocking = player.isUsingItem() && player.getUseItem().is(Items.SHIELD);
+		if (player.isUsingItem() && !(shash && blocking)) return;
+
+		float charge = player.getAttackStrengthScale(0.5f);
+		// Suvda, narvonda, uchayotganda va h.k. crit bo'lmaydi: oddiy zarba
+		boolean critPossible = !player.isInWater() && !player.onClimbable() && !player.isPassenger()
+				&& !player.getAbilities().flying && !player.isFallFlying()
+				&& !player.hasEffect(MobEffects.BLINDNESS);
+		boolean jumping = !player.onGround() || client.options.keyJump.isDown();
+
+		if (critPossible && jumping) {
+			// Sakrash: pastga tusha boshlaguncha kutamiz
+			if (player.onGround() || player.getDeltaMovement().y >= 0 || player.fallDistance <= 0) return;
+			if (charge <= CRIT_CHARGE) return;
+			// Yugurayotganda crit bo'lmaydi
+			if (player.isSprinting() && client.getConnection() != null) {
+				client.getConnection().send(new ServerboundPlayerCommandPacket(
+						player, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
+				player.setSprinting(false);
+			}
+		} else if (charge < HIT_CHARGE) {
+			return;
+		}
+
+		// Qalqonni tushiramiz. O'ng tugma bosib turilsa, o'yin uni o'zi qayta ko'taradi
+		if (blocking) client.gameMode.releaseUsingItem(player);
+		client.gameMode.attack(player, target);
+		player.swing(InteractionHand.MAIN_HAND);
+	}
+
+	private static boolean isWeapon(ItemStack stack) {
+		return stack.is(ItemTags.SWORDS) || stack.is(ItemTags.AXES) || stack.is(ItemTags.PICKAXES)
+				|| stack.is(ItemTags.SHOVELS) || stack.is(ItemTags.HOES)
+				|| stack.is(Items.TRIDENT) || stack.is(Items.MACE);
+	}
+
 	private static void start() {
 		// Ketma-ketlik tugamaguncha yangi zarba hisobga olinmaydi
 		if (remaining > 0) return;
@@ -169,6 +255,17 @@ public class ExampleModClient implements ClientModInitializer {
 		InputConstants.Key key = KeyBindingHelper.getBoundKeyOf(mapping);
 		if (key.getType() != InputConstants.Type.KEYSYM || key.getValue() < 0) return mapping.isDown();
 		return InputConstants.isKeyDown(client.getWindow(), key.getValue());
+	}
+
+	// Tugma hozirgina bosildimi
+	private static boolean pressed(Minecraft client, KeyMapping mapping) {
+		boolean clicked = false;
+		while (mapping.consumeClick()) clicked = true; // qisqa bosishlar ham yo'qolmasin
+		boolean held = isHeld(client, mapping);
+		boolean wasDown = down.contains(mapping);
+		if (held) down.add(mapping);
+		else down.remove(mapping);
+		return !wasDown && (held || clicked);
 	}
 
 	// S ni qo'yib yuborib, siz bosib turgan tugmalarni qaytarish
@@ -254,6 +351,8 @@ public class ExampleModClient implements ClientModInitializer {
 			onMobs = Boolean.parseBoolean(p.getProperty("mobs", "false"));
 			statOn = Boolean.parseBoolean(p.getProperty("stat", "false"));
 			onServer = Boolean.parseBoolean(p.getProperty("server", "false"));
+			naykl = Boolean.parseBoolean(p.getProperty("naykl", "false"));
+			shash = Boolean.parseBoolean(p.getProperty("shash", "false"));
 			try {
 				range = Mth.clamp(Integer.parseInt(p.getProperty("range", "3")), 3, 6);
 				speed = Mth.clamp(Integer.parseInt(p.getProperty("speed", "18")), 0, 100);
@@ -274,6 +373,8 @@ public class ExampleModClient implements ClientModInitializer {
 		p.setProperty("mobs", String.valueOf(onMobs));
 		p.setProperty("stat", String.valueOf(statOn));
 		p.setProperty("server", String.valueOf(onServer));
+		p.setProperty("naykl", String.valueOf(naykl));
+		p.setProperty("shash", String.valueOf(shash));
 		p.setProperty("range", String.valueOf(range));
 		p.setProperty("speed", String.valueOf(speed));
 		try (Writer writer = Files.newBufferedWriter(CONFIG)) {
@@ -282,7 +383,10 @@ public class ExampleModClient implements ClientModInitializer {
 			System.err.println("Key Helper: sozlamani saqlab bo'lmadi: " + e.getMessage());
 		}
 	}
+
 	private static class HelperScreen extends Screen {
+		private KeyMapping waiting; // hozir qaysi bind o'zgartirilyapti
+
 		HelperScreen() {
 			super(Component.literal("Key Helper"));
 		}
@@ -308,6 +412,21 @@ public class ExampleModClient implements ClientModInitializer {
 			secondsBox.setResponder(s -> secondsText = s);
 			addRenderableWidget(secondsBox);
 
+			// Chap tepada: bindlar va Naykl
+			int side = Math.max(80, Math.min(140, width / 2 - 110));
+			addBindButton("Menyu", menuKey, 18, side);
+			addBindButton("Helper", toggleKey, 42, side);
+			addBindButton("Stat", statKey, 66, side);
+			addBindButton("Naykl", nayklKey, 90, side);
+			addRenderableWidget(Button.builder(label("Naykl", naykl), button -> {
+				naykl = !naykl;
+				button.setMessage(label("Naykl", naykl));
+			}).bounds(6, 120, side, 20).build());
+			addRenderableWidget(Button.builder(label("Shash", shash), button -> {
+				shash = !shash;
+				button.setMessage(label("Shash", shash));
+			}).bounds(6, 144, side, 20).build());
+
 			addRenderableWidget(Button.builder(label("Mod", enabled), button -> {
 				enabled = !enabled;
 				button.setMessage(label("Mod", enabled));
@@ -331,6 +450,30 @@ public class ExampleModClient implements ClientModInitializer {
 					.bounds(x, y + 182, 200, 20).build());
 		}
 
+		private void addBindButton(String name, KeyMapping mapping, int y, int side) {
+			Component text = waiting == mapping
+					? Component.literal(name + ": > ? <")
+					: Component.literal(name + ": ").append(mapping.getTranslatedKeyMessage());
+			addRenderableWidget(Button.builder(text, button -> {
+				waiting = mapping;
+				rebuildWidgets();
+			}).bounds(6, y, side, 20).build());
+		}
+
+		@Override
+		public boolean keyPressed(KeyEvent event) {
+			if (waiting == null) return super.keyPressed(event);
+			// ESC bekor qiladi
+			if (event.key() != GLFW.GLFW_KEY_ESCAPE) {
+				waiting.setKey(InputConstants.getKey(event));
+				KeyMapping.resetMapping();
+				minecraft.options.save();
+			}
+			waiting = null;
+			rebuildWidgets();
+			return true;
+		}
+
 		private Component label(String name, boolean value) {
 			return Component.literal(name + ": " + onOff(value));
 		}
@@ -341,6 +484,7 @@ public class ExampleModClient implements ClientModInitializer {
 			int x = width / 2 - 100;
 			int y = height / 2 - 90;
 			graphics.drawCenteredString(font, title, width / 2, y - 18, 0xFFFFFFFF);
+			graphics.drawString(font, "Bindlar:", 6, 6, 0xFFFFFFFF);
 			graphics.drawString(font, "Necha marta:", x, y, 0xFFFFFFFF);
 			graphics.drawString(font, "Necha soniya:", x, y + 40, 0xFFFFFFFF);
 		}
