@@ -4069,6 +4069,13 @@ public class ExampleModClient implements ClientModInitializer {
 
 	// Stekler (kamera emas, faqat personaj qaraydi va uradi)
 	private static boolean stekler = false;
+	private static LivingEntity steklerTarget = null;
+	private static float steklerYaw = 0f;
+	private static float steklerPitch = 0f;
+	private static boolean steklerActive = false;
+
+	// Target ESP: nishondagi mob/o'yinchi haqida ma'lumot oynasi
+	private static boolean targetEsp = false;
 	private static boolean shash = false; // qalqon bilan urish (faqat Naykl ON bo'lsa)
 	private static final float HIT_CHARGE = 0.85f; // oddiy zarba
 	private static final float CRIT_CHARGE = 0.9f; // crit uchun 90% dan yuqori shart (o'yin qoidasi)
@@ -4197,18 +4204,10 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 
-	// Stekler: kamera (ekran) burilmaydi, faqat personajning o'zi nishonning o'rtasiga qaraydi
-	// va Naykl kabi qo'l hamda qurollarda uradi (Stat bo'limidagi masofa bo'yicha).
-	// true qaytarsa, shu tickda Stekler zarba berdi.
-	private static boolean stekler(Minecraft client) {
-		if (!stekler || (!onMobs && !onPlayers)) return false;
+	// Stat masofasi ichidagi eng yaqin mob/o'yinchini topish
+	private static LivingEntity findSteklerTarget(Minecraft client) {
 		LocalPlayer player = client.player;
-		if (player == null || client.level == null || client.gameMode == null || client.screen != null) return false;
-		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
-		if (!ownWorld && !onServer) return false;
-		if (player.isSpectator()) return false;
-
-		// Stat masofasi ichidagi, ko'rinib turgan eng yaqin mob yoki o'yinchi
+		if (player == null || client.level == null) return null;
 		LivingEntity target = null;
 		double best = range;
 		for (LivingEntity entity : client.level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range))) {
@@ -4223,20 +4222,137 @@ public class ExampleModClient implements ClientModInitializer {
 				best = distance;
 			}
 		}
-		if (target == null) return false;
+		return target;
+	}
 
-		// Nishonning o'rtasiga burchak hisoblash (tezlik cheklovisiz, darhol)
+	// Nishonning o'rtasiga qarab bosh va tanani burish (ekran/kamera emas!)
+	private static void applySteklerLook(Minecraft client, LivingEntity target, boolean sendPacket) {
+		LocalPlayer player = client.player;
+		if (player == null || target == null) return;
 		Vec3 diff = target.getBoundingBox().getCenter().subtract(player.getEyePosition());
-		float yaw = (float) Math.toDegrees(Math.atan2(diff.z, diff.x)) - 90f;
-		float pitch = (float) -Math.toDegrees(Math.atan2(diff.y, Math.hypot(diff.x, diff.z)));
+		steklerYaw = (float) Math.toDegrees(Math.atan2(diff.z, diff.x)) - 90f;
+		steklerPitch = (float) -Math.toDegrees(Math.atan2(diff.y, Math.hypot(diff.x, diff.z)));
+		steklerActive = true;
 
-		// Faqat personajning o'zi (bosh/tana) va serverga yuboriladigan burchak buriladi, ekran emas
-		player.setYHeadRot(yaw);
-		player.setYBodyRot(yaw);
-		if (client.getConnection() != null) {
+		// Interpolatsiya boshni kameraga qaytarib burib yubormasligi uchun O qiymatlarni ham yangilaymiz
+		player.yHeadRot = steklerYaw;
+		player.yHeadRotO = steklerYaw;
+		player.yBodyRot = steklerYaw;
+		player.yBodyRotO = steklerYaw;
+
+		if (sendPacket && client.getConnection() != null) {
 			client.getConnection().send(new ServerboundMovePlayerPacket.Rot(
-					yaw, pitch, player.onGround(), player.horizontalCollision));
+					steklerYaw, steklerPitch, player.onGround(), player.horizontalCollision));
 		}
+	}
+
+	// Har bir kadrda personaj boshini nishonga mahkam ushlab turadi (oldinga burilib ketmaydi)
+	private static void updateSteklerVisual(Minecraft client) {
+		if (!stekler || (!onMobs && !onPlayers)) {
+			steklerActive = false;
+			steklerTarget = null;
+			return;
+		}
+		LocalPlayer player = client.player;
+		if (player == null || client.level == null || client.screen != null) {
+			steklerActive = false;
+			steklerTarget = null;
+			return;
+		}
+		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
+		if (!ownWorld && !onServer) {
+			steklerActive = false;
+			steklerTarget = null;
+			return;
+		}
+		if (steklerTarget != null && (!steklerTarget.isAlive() || steklerTarget.isRemoved()
+				|| player.distanceTo(steklerTarget) > range || !player.hasLineOfSight(steklerTarget))) {
+			steklerTarget = null;
+		}
+		if (steklerTarget == null) steklerTarget = findSteklerTarget(client);
+		if (steklerTarget == null) {
+			steklerActive = false;
+			return;
+		}
+		applySteklerLook(client, steklerTarget, false);
+	}
+
+	// Target ESP: nishonga qaraganda yoki Stekler yoniq holatda mob/o'yinchiga qaraganda/urganda chiqadi
+	private static void renderTargetEsp(GuiGraphics graphics, DeltaTracker tracker) {
+		if (!targetEsp) return;
+		Minecraft client = Minecraft.getInstance();
+		if (client.player == null || client.level == null || client.screen != null || client.font == null) return;
+
+		LivingEntity target = null;
+		if (stekler && steklerTarget != null && steklerTarget.isAlive()) {
+			target = steklerTarget;
+		} else if (client.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof LivingEntity e && e.isAlive()) {
+			target = e;
+		}
+		if (target == null) return;
+
+		float hp = target.getHealth();
+		float maxHp = Math.max(1f, target.getMaxHealth());
+		float ratio = Mth.clamp(hp / maxHp, 0f, 1f);
+		double dist = client.player.distanceTo(target);
+		String name = target.getName().getString();
+		String hpText = String.format("%.1f / %.1f HP  |  %.1fm", hp, maxHp, dist);
+		boolean isBlocking = target instanceof Player tp && tp.isBlocking();
+		if (isBlocking) hpText += "  [Qalqon]";
+
+		int w = Math.max(126, Math.max(client.font.width(name), client.font.width(hpText)) + 16);
+		int h = 36;
+		int x = (graphics.guiWidth() - w) / 2;
+		int y = graphics.guiHeight() / 2 + 24;
+
+		// Shisha + neon karta
+		glass(graphics, x, y, w, h, 0.5f);
+		graphics.drawCenteredString(client.font, name, x + w / 2, y + 5, 0xFFFFFFFF);
+		graphics.drawCenteredString(client.font, hpText, x + w / 2, y + 16, isBlocking ? 0xFFFFFF55 : 0xFFB0E0FF);
+
+		// HP chizig'i
+		int bx = x + 8;
+		int by = y + 27;
+		int bw = w - 16;
+		int bh = 4;
+		rounded(graphics, bx, by, bw, bh, 2, 0x60000000);
+		int fillW = Math.max(2, (int) (bw * ratio));
+		int barColor = ratio > 0.5f ? 0xFF33FF88 : (ratio > 0.25f ? 0xFFFFCC33 : 0xFFFF4455);
+		rounded(graphics, bx, by, fillW, bh, 2, barColor);
+	}
+
+	// Stekler: kamera (ekran) burilmaydi, faqat personajning o'zi nishonning o'rtasiga qaraydi
+	// va Naykl kabi qo'l hamda qurollarda uradi (Stat bo'limidagi masofa bo'yicha).
+	// true qaytarsa, shu tickda Stekler zarba berdi.
+	private static boolean stekler(Minecraft client) {
+		if (!stekler || (!onMobs && !onPlayers)) {
+			steklerTarget = null;
+			steklerActive = false;
+			return false;
+		}
+		LocalPlayer player = client.player;
+		if (player == null || client.level == null || client.gameMode == null || client.screen != null) {
+			steklerTarget = null;
+			steklerActive = false;
+			return false;
+		}
+		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
+		if (!ownWorld && !onServer) {
+			steklerTarget = null;
+			steklerActive = false;
+			return false;
+		}
+		if (player.isSpectator()) return false;
+
+		LivingEntity target = findSteklerTarget(client);
+		steklerTarget = target;
+		if (target == null) {
+			steklerActive = false;
+			return false;
+		}
+
+		// Serverga burchak yuboramiz va bosh/tanani to'g'ri qaratamiz
+		applySteklerLook(client, target, true);
 
 		// Naykl kabi qo'l va qurollarda urish (nayza hisobga olinmaydi)
 		if (player.getMainHandItem().is(ItemTags.SPEARS)) return false;
@@ -4286,6 +4402,7 @@ public class ExampleModClient implements ClientModInitializer {
 		if (stukStep == 1) {
 			Player target = blockingTarget(client);
 			if (client.screen == null && target != null) {
+				if (stekler) applySteklerLook(client, target, true);
 				if (player.isUsingItem()) client.gameMode.releaseUsingItem(player);
 				client.gameMode.attack(player, target);
 				player.swing(InteractionHand.MAIN_HAND);
@@ -4307,7 +4424,7 @@ public class ExampleModClient implements ClientModInitializer {
 			return true;
 		}
 
-		if (stuk == 0 || (stuk == 1 && !statOn) || stukDelay > 0) return false;
+		if (stuk == 0 || (stuk == 1 && !(stekler || naykl)) || stukDelay > 0) return false;
 		if (client.screen != null || player.isSpectator() || player.containerMenu != player.inventoryMenu) return false;
 		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
 		if (!ownWorld && !onServer) return false;
@@ -4337,12 +4454,26 @@ public class ExampleModClient implements ClientModInitializer {
 		return true;
 	}
 
-	// Nishondagi qalqon ko'targan o'yinchi
+	// Nishondagi qalqon ko'targan o'yinchi (Stekler ON bo'lsa, orqaga qarab turganda ham topadi)
 	private static Player blockingTarget(Minecraft client) {
 		if (client.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof Player target
 				&& target.isAlive() && !target.isSpectator() && target.isBlocking()
 				&& inFrontOfShield(client.player, target)) {
 			return target;
+		}
+		if (stekler && client.player != null && client.level != null) {
+			Player bestTarget = null;
+			double best = range;
+			for (Player other : client.level.getEntitiesOfClass(Player.class, client.player.getBoundingBox().inflate(range))) {
+				if (other == client.player || !other.isAlive() || other.isSpectator() || other.isInvisible()) continue;
+				if (!other.isBlocking() || !inFrontOfShield(client.player, other)) continue;
+				double d = client.player.distanceTo(other);
+				if (d <= best && client.player.hasLineOfSight(other)) {
+					bestTarget = other;
+					best = d;
+				}
+			}
+			return bestTarget;
 		}
 		return null;
 	}
@@ -4542,6 +4673,7 @@ public class ExampleModClient implements ClientModInitializer {
 			onServer = Boolean.parseBoolean(p.getProperty("server", "false"));
 			naykl = Boolean.parseBoolean(p.getProperty("naykl", "false"));
 			stekler = Boolean.parseBoolean(p.getProperty("stekler", "false"));
+			targetEsp = Boolean.parseBoolean(p.getProperty("targetEsp", "false"));
 			shash = Boolean.parseBoolean(p.getProperty("shash", "false"));
 			berkit = Boolean.parseBoolean(p.getProperty("berkit", "false"));
 			berkitText = p.getProperty("berkitText", "");
@@ -4568,6 +4700,7 @@ public class ExampleModClient implements ClientModInitializer {
 		p.setProperty("server", String.valueOf(onServer));
 		p.setProperty("naykl", String.valueOf(naykl));
 		p.setProperty("stekler", String.valueOf(stekler));
+		p.setProperty("targetEsp", String.valueOf(targetEsp));
 		p.setProperty("shash", String.valueOf(shash));
 		p.setProperty("berkit", String.valueOf(berkit));
 		p.setProperty("berkitText", berkitText);
@@ -4645,6 +4778,10 @@ public class ExampleModClient implements ClientModInitializer {
 				stekler = !stekler;
 				button.setMessage(label("Stekler", stekler));
 			}).bounds(6, 90, side, 20).build());
+			addRenderableWidget(NeonButton.builder(label("Target ESP", targetEsp), button -> {
+				targetEsp = !targetEsp;
+				button.setMessage(label("Target ESP", targetEsp));
+			}).bounds(6, 114, side, 20).build());
 
 			// Chap pastda: Berkit bo'limi
 			addRenderableWidget(NeonButton.builder(label("Berkit", berkit),
@@ -5066,7 +5203,12 @@ public class ExampleModClient implements ClientModInitializer {
 
         // Har bir kadrda silliq burilish (mob va o'yinchilarga)
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("modid", "stat"),
-                (graphics, deltaTracker) -> lookAtTarget(Minecraft.getInstance()));
+                (graphics, deltaTracker) -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    lookAtTarget(mc);
+                    updateSteklerVisual(mc);
+                    renderTargetEsp(graphics, deltaTracker);
+                });
 
         // Urganda Key Helper ketma-ketligini boshlash (faqat R ON bo'lganda)
         AttackEntityCallback.EVENT.register((player, level, hand, entity, hitResult) -> {
