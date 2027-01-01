@@ -4088,7 +4088,7 @@ public class ExampleModClient implements ClientModInitializer {
 	private static int lastPage = 0;      // 0 = asosiy, 1 = Stat, 2 = Berkit
 
 	private static KeyMapping khMenuKey;
-	private static KeyMapping toggleKey;
+	private static KeyMapping khToggleKey;
 	private static KeyMapping statKey;
 	private static KeyMapping nayklKey;
 
@@ -4542,7 +4542,7 @@ public class ExampleModClient implements ClientModInitializer {
 
 			// O'ng tepada: bindlar
 			addBindButton("Menyu", khMenuKey, 18, side);
-			addBindButton("Helper", toggleKey, 42, side);
+			addBindButton("Helper", khToggleKey, 42, side);
 			addBindButton("Stat", statKey, 66, side);
 			addBindButton("Naykl", nayklKey, 90, side);
 
@@ -4973,7 +4973,7 @@ public class ExampleModClient implements ClientModInitializer {
         // Asosiy Right Shift AutoTrade menyusiga biriktirilgan; Patsuk menyusini alohida bind qilish mumkin
         khMenuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "Key Helper: Menyu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, khCategory));
-        toggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+        khToggleKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "Key Helper: ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, khCategory));
         statKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "Key Helper: Stat ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_J, khCategory));
@@ -4995,7 +4995,7 @@ public class ExampleModClient implements ClientModInitializer {
 
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
             // Har birini alohida tekshiramiz (bitta klavishga bir nechtasi bo'lishi mumkin)
-            boolean togglePressed = pressed(client, toggleKey);
+            boolean togglePressed = pressed(client, khToggleKey);
             boolean statPressed = pressed(client, statKey);
             boolean nayklPressed = pressed(client, nayklKey);
             boolean khMenuPressed = pressed(client, khMenuKey);
