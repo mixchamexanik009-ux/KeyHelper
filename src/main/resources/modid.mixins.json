@@ -6,7 +6,8 @@
 		"ExampleMixin"
 	],
 	"client": [
-		"client.NickMixin"
+		"client.NickMixin",
+		"client.SteklerRenderMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
