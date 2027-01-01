@@ -36,6 +36,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundSelectTradePacket;
 import net.minecraft.resources.Identifier;
@@ -4065,6 +4066,9 @@ public class ExampleModClient implements ClientModInitializer {
 
 	// Naykl
 	private static boolean naykl = false;
+
+	// Stekler (kamera emas, faqat personaj qaraydi va uradi)
+	private static boolean stekler = false;
 	private static boolean shash = false; // qalqon bilan urish (faqat Naykl ON bo'lsa)
 	private static final float HIT_CHARGE = 0.85f; // oddiy zarba
 	private static final float CRIT_CHARGE = 0.9f; // crit uchun 90% dan yuqori shart (o'yin qoidasi)
@@ -4091,6 +4095,7 @@ public class ExampleModClient implements ClientModInitializer {
 	private static KeyMapping khToggleKey;
 	private static KeyMapping statKey;
 	private static KeyMapping nayklKey;
+	private static KeyMapping steklerKey;
 
 	// Bir xil klavishli bindlar hammasi ishlashi uchun holatni o'zimiz kuzatamiz
 	private static final java.util.Set<KeyMapping> down = new java.util.HashSet<>();
@@ -4189,6 +4194,80 @@ public class ExampleModClient implements ClientModInitializer {
 		if (blocking) client.gameMode.releaseUsingItem(player);
 		client.gameMode.attack(player, target);
 		player.swing(InteractionHand.MAIN_HAND);
+	}
+
+
+	// Stekler: kamera (ekran) burilmaydi, faqat personajning o'zi nishonning o'rtasiga qaraydi
+	// va Naykl kabi qo'l hamda qurollarda uradi (Stat bo'limidagi masofa bo'yicha).
+	// true qaytarsa, shu tickda Stekler zarba berdi.
+	private static boolean stekler(Minecraft client) {
+		if (!stekler || (!onMobs && !onPlayers)) return false;
+		LocalPlayer player = client.player;
+		if (player == null || client.level == null || client.gameMode == null || client.screen != null) return false;
+		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
+		if (!ownWorld && !onServer) return false;
+		if (player.isSpectator()) return false;
+
+		// Stat masofasi ichidagi, ko'rinib turgan eng yaqin mob yoki o'yinchi
+		LivingEntity target = null;
+		double best = range;
+		for (LivingEntity entity : client.level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range))) {
+			if (entity == player) continue;
+			boolean allowed = (onMobs && entity instanceof Mob) || (onPlayers && entity instanceof Player);
+			if (!allowed) continue;
+			if (entity instanceof Player other && other.isSpectator()) continue;
+
+			double distance = player.distanceTo(entity);
+			if (entity.isAlive() && !entity.isInvisible() && distance <= best && player.hasLineOfSight(entity)) {
+				target = entity;
+				best = distance;
+			}
+		}
+		if (target == null) return false;
+
+		// Nishonning o'rtasiga burchak hisoblash (tezlik cheklovisiz, darhol)
+		Vec3 diff = target.getBoundingBox().getCenter().subtract(player.getEyePosition());
+		float yaw = (float) Math.toDegrees(Math.atan2(diff.z, diff.x)) - 90f;
+		float pitch = (float) -Math.toDegrees(Math.atan2(diff.y, Math.hypot(diff.x, diff.z)));
+
+		// Faqat personajning o'zi (bosh/tana) va serverga yuboriladigan burchak buriladi, ekran emas
+		player.setYHeadRot(yaw);
+		player.setYBodyRot(yaw);
+		if (client.getConnection() != null) {
+			client.getConnection().send(new ServerboundMovePlayerPacket.Rot(
+					yaw, pitch, player.onGround(), player.horizontalCollision));
+		}
+
+		// Naykl kabi qo'l va qurollarda urish (nayza hisobga olinmaydi)
+		if (player.getMainHandItem().is(ItemTags.SPEARS)) return false;
+		boolean weapon = isWeapon(player.getMainHandItem());
+		float hitCharge = weapon ? HIT_CHARGE : 1.0f;
+
+		boolean blocking = player.isUsingItem() && player.getUseItem().is(Items.SHIELD);
+		if (player.isUsingItem() && !(shash && blocking)) return false;
+
+		float charge = player.getAttackStrengthScale(0.5f);
+		boolean critPossible = !player.isInWater() && !player.onClimbable() && !player.isPassenger()
+				&& !player.getAbilities().flying && !player.isFallFlying()
+				&& !player.hasEffect(MobEffects.BLINDNESS);
+		boolean jumping = !player.onGround() || client.options.keyJump.isDown();
+
+		if (critPossible && jumping) {
+			if (player.onGround() || player.getDeltaMovement().y >= 0 || player.fallDistance <= 0) return false;
+			if (weapon ? charge <= CRIT_CHARGE : charge < hitCharge) return false;
+			if (player.isSprinting() && client.getConnection() != null) {
+				client.getConnection().send(new ServerboundPlayerCommandPacket(
+						player, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
+				player.setSprinting(false);
+			}
+		} else if (charge < hitCharge) {
+			return false;
+		}
+
+		if (blocking) client.gameMode.releaseUsingItem(player);
+		client.gameMode.attack(player, target);
+		player.swing(InteractionHand.MAIN_HAND);
+		return true;
 	}
 
 	private static void openLastPage(Minecraft client) {
@@ -4462,6 +4541,7 @@ public class ExampleModClient implements ClientModInitializer {
 			statOn = Boolean.parseBoolean(p.getProperty("stat", "false"));
 			onServer = Boolean.parseBoolean(p.getProperty("server", "false"));
 			naykl = Boolean.parseBoolean(p.getProperty("naykl", "false"));
+			stekler = Boolean.parseBoolean(p.getProperty("stekler", "false"));
 			shash = Boolean.parseBoolean(p.getProperty("shash", "false"));
 			berkit = Boolean.parseBoolean(p.getProperty("berkit", "false"));
 			berkitText = p.getProperty("berkitText", "");
@@ -4487,6 +4567,7 @@ public class ExampleModClient implements ClientModInitializer {
 		p.setProperty("stat", String.valueOf(statOn));
 		p.setProperty("server", String.valueOf(onServer));
 		p.setProperty("naykl", String.valueOf(naykl));
+		p.setProperty("stekler", String.valueOf(stekler));
 		p.setProperty("shash", String.valueOf(shash));
 		p.setProperty("berkit", String.valueOf(berkit));
 		p.setProperty("berkitText", berkitText);
@@ -4545,6 +4626,7 @@ public class ExampleModClient implements ClientModInitializer {
 			addBindButton("Helper", khToggleKey, 42, side);
 			addBindButton("Stat", statKey, 66, side);
 			addBindButton("Naykl", nayklKey, 90, side);
+			addBindButton("Stekler", steklerKey, 114, side);
 
 			// Chap tomonda: funksiyalar
 			addRenderableWidget(NeonButton.builder(label("Naykl", naykl), button -> {
@@ -4559,6 +4641,10 @@ public class ExampleModClient implements ClientModInitializer {
 				stuk = (stuk + 1) % 3;
 				button.setMessage(Component.literal("Stuk: " + stukText()));
 			}).bounds(6, 66, side, 20).build());
+			addRenderableWidget(NeonButton.builder(label("Stekler", stekler), button -> {
+				stekler = !stekler;
+				button.setMessage(label("Stekler", stekler));
+			}).bounds(6, 90, side, 20).build());
 
 			// Chap pastda: Berkit bo'limi
 			addRenderableWidget(NeonButton.builder(label("Berkit", berkit),
@@ -4975,6 +5061,8 @@ public class ExampleModClient implements ClientModInitializer {
                 "Key Helper: Stat ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_J, khCategory));
         nayklKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "Key Helper: Naykl ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_N, khCategory));
+        steklerKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "Key Helper: Stekler ON/OFF", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, khCategory));
 
         // Har bir kadrda silliq burilish (mob va o'yinchilarga)
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("modid", "stat"),
@@ -4994,12 +5082,14 @@ public class ExampleModClient implements ClientModInitializer {
             boolean togglePressed = pressed(client, khToggleKey);
             boolean statPressed = pressed(client, statKey);
             boolean nayklPressed = pressed(client, nayklKey);
+            boolean steklerPressed = pressed(client, steklerKey);
             boolean khMenuPressed = pressed(client, khMenuKey);
 
             if (client.screen == null && client.player != null) {
                 java.util.List<String> messages = new java.util.ArrayList<>();
                 // Birga bosilganlar bir xil holatga o'tadi: bittasi OFF bo'lsa hammasi ON, aks holda hammasi OFF
-                boolean turnOn = (togglePressed && !enabled) || (statPressed && !statOn) || (nayklPressed && !naykl);
+                boolean turnOn = (togglePressed && !enabled) || (statPressed && !statOn)
+                        || (nayklPressed && !naykl) || (steklerPressed && !stekler);
                 if (togglePressed) {
                     enabled = turnOn;
                     if (!enabled) khStop(client);
@@ -5013,6 +5103,10 @@ public class ExampleModClient implements ClientModInitializer {
                     naykl = turnOn;
                     messages.add("Naykl: " + onOff(naykl));
                 }
+                if (steklerPressed) {
+                    stekler = turnOn;
+                    messages.add("Stekler: " + onOff(stekler));
+                }
                 if (!messages.isEmpty()) {
                     save();
                     client.player.displayClientMessage(
@@ -5023,7 +5117,9 @@ public class ExampleModClient implements ClientModInitializer {
                     openLastPage(client);
                 }
             }
-            if (!stuk(client)) naykl(client); // Stuk ishlayotganda Naykl kutadi
+            if (!stuk(client)) {
+                if (!stekler(client)) naykl(client); // Stuk ishlayotganda Naykl va Stekler kutadi
+            }
             khTick(client);
         });
     }
