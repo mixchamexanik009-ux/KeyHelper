@@ -11,7 +11,9 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
-import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -209,7 +211,12 @@ public class ExampleModClient implements ClientModInitializer {
 		if (player == null || client.level == null || client.gameMode == null || client.screen != null) return;
 		boolean ownWorld = client.hasSingleplayerServer() && !client.getSingleplayerServer().isPublished();
 		if (!ownWorld && !onServer) return;
-		if (player.isSpectator() || !isWeapon(player.getMainHandItem())) return;
+		if (player.isSpectator()) return;
+		// Nayzaning urish usuli boshqacha, shuning uchun u hisobga olinmaydi
+		if (player.getMainHandItem().is(ItemTags.SPEARS)) return;
+		// Qurol 85% da, qo'l va boshqa buyumlar 100% da uradi
+		boolean weapon = isWeapon(player.getMainHandItem());
+		float hitCharge = weapon ? HIT_CHARGE : 1.0f;
 
 		if (!(client.hitResult instanceof EntityHitResult hit)) return;
 		if (!(hit.getEntity() instanceof LivingEntity target) || !target.isAlive()) return;
@@ -229,14 +236,14 @@ public class ExampleModClient implements ClientModInitializer {
 		if (critPossible && jumping) {
 			// Sakrash: pastga tusha boshlaguncha kutamiz
 			if (player.onGround() || player.getDeltaMovement().y >= 0 || player.fallDistance <= 0) return;
-			if (charge <= CRIT_CHARGE) return;
+			if (weapon ? charge <= CRIT_CHARGE : charge < hitCharge) return;
 			// Yugurayotganda crit bo'lmaydi
 			if (player.isSprinting() && client.getConnection() != null) {
 				client.getConnection().send(new ServerboundPlayerCommandPacket(
 						player, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
 				player.setSprinting(false);
 			}
-		} else if (charge < HIT_CHARGE) {
+		} else if (charge < hitCharge) {
 			return;
 		}
 
@@ -312,10 +319,19 @@ public class ExampleModClient implements ClientModInitializer {
 	// Nishondagi qalqon ko'targan o'yinchi
 	private static Player blockingTarget(Minecraft client) {
 		if (client.hitResult instanceof EntityHitResult hit && hit.getEntity() instanceof Player target
-				&& target.isAlive() && !target.isSpectator() && target.isBlocking()) {
+				&& target.isAlive() && !target.isSpectator() && target.isBlocking()
+				&& inFrontOfShield(client.player, target)) {
 			return target;
 		}
 		return null;
+	}
+
+	// Siz nishonning old yoki yon tomonidamisiz (orqadan qalqon to'smaydi)
+	private static boolean inFrontOfShield(LocalPlayer player, Player target) {
+		double yaw = Math.toRadians(target.getYHeadRot());
+		double dx = player.getX() - target.getX();
+		double dz = player.getZ() - target.getZ();
+		return -Math.sin(yaw) * dx + Math.cos(yaw) * dz >= 0;
 	}
 
 	// Inventarni ochmasdan inventar sloti bilan hotbar slotini almashtirish
@@ -579,43 +595,43 @@ public class ExampleModClient implements ClientModInitializer {
 			addBindButton("Naykl", nayklKey, 90, side);
 
 			// Chap tomonda: funksiyalar
-			addRenderableWidget(Button.builder(label("Naykl", naykl), button -> {
+			addRenderableWidget(NeonButton.builder(label("Naykl", naykl), button -> {
 				naykl = !naykl;
 				button.setMessage(label("Naykl", naykl));
 			}).bounds(6, 18, side, 20).build());
-			addRenderableWidget(Button.builder(label("Shash", shash), button -> {
+			addRenderableWidget(NeonButton.builder(label("Shash", shash), button -> {
 				shash = !shash;
 				button.setMessage(label("Shash", shash));
 			}).bounds(6, 42, side, 20).build());
-			addRenderableWidget(Button.builder(Component.literal("Stuk: " + stukText()), button -> {
+			addRenderableWidget(NeonButton.builder(Component.literal("Stuk: " + stukText()), button -> {
 				stuk = (stuk + 1) % 3;
 				button.setMessage(Component.literal("Stuk: " + stukText()));
 			}).bounds(6, 66, side, 20).build());
 
 			// Chap pastda: Berkit bo'limi
-			addRenderableWidget(Button.builder(label("Berkit", berkit),
+			addRenderableWidget(NeonButton.builder(label("Berkit", berkit),
 							button -> minecraft.setScreen(new BerkitScreen()))
 					.bounds(6, height - 26, side, 20).build());
 
-			addRenderableWidget(Button.builder(label("Mod", enabled), button -> {
+			addRenderableWidget(NeonButton.builder(label("Mod", enabled), button -> {
 				enabled = !enabled;
 				button.setMessage(label("Mod", enabled));
 			}).bounds(x, y + 82, 200, 20).build());
 
-			addRenderableWidget(Button.builder(label("O'yinchi", onPlayers), button -> {
+			addRenderableWidget(NeonButton.builder(label("O'yinchi", onPlayers), button -> {
 				onPlayers = !onPlayers;
 				button.setMessage(label("O'yinchi", onPlayers));
 			}).bounds(x, y + 106, 200, 20).build());
 
-			addRenderableWidget(Button.builder(label("Mob", onMobs), button -> {
+			addRenderableWidget(NeonButton.builder(label("Mob", onMobs), button -> {
 				onMobs = !onMobs;
 				button.setMessage(label("Mob", onMobs));
 			}).bounds(x, y + 130, 200, 20).build());
 
-			addRenderableWidget(Button.builder(Component.literal("Saqlash"), button -> onClose())
+			addRenderableWidget(NeonButton.builder(Component.literal("Saqlash"), button -> onClose())
 					.bounds(x, y + 158, 200, 20).build());
 
-			addRenderableWidget(Button.builder(Component.literal("Stat bo'limi"),
+			addRenderableWidget(NeonButton.builder(Component.literal("Stat bo'limi"),
 							button -> minecraft.setScreen(new StatScreen()))
 					.bounds(x, y + 182, 200, 20).build());
 		}
@@ -624,7 +640,7 @@ public class ExampleModClient implements ClientModInitializer {
 			Component text = waiting == mapping
 					? Component.literal(name + ": > ? <")
 					: Component.literal(name + ": ").append(mapping.getTranslatedKeyMessage());
-			addRenderableWidget(Button.builder(text, button -> {
+			addRenderableWidget(NeonButton.builder(text, button -> {
 				waiting = mapping;
 				rebuildWidgets();
 			}).bounds(width - side - 6, y, side, 20).build());
@@ -681,7 +697,7 @@ public class ExampleModClient implements ClientModInitializer {
 			int x = width / 2 - 100;
 			int y = height / 2 - 40;
 
-			addRenderableWidget(Button.builder(Component.literal("Berkit: " + onOff(berkit)), button -> {
+			addRenderableWidget(NeonButton.builder(Component.literal("Berkit: " + onOff(berkit)), button -> {
 				berkit = !berkit;
 				button.setMessage(Component.literal("Berkit: " + onOff(berkit)));
 			}).bounds(x, y, 200, 20).build());
@@ -692,7 +708,7 @@ public class ExampleModClient implements ClientModInitializer {
 			nameBox.setResponder(value -> berkitText = value);
 			addRenderableWidget(nameBox);
 
-			addRenderableWidget(Button.builder(Component.literal("Orqaga"),
+			addRenderableWidget(NeonButton.builder(Component.literal("Orqaga"),
 							button -> minecraft.setScreen(new HelperScreen()))
 					.bounds(x, y + 56, 200, 20).build());
 		}
@@ -714,8 +730,140 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 	}
 
+	// Hover animatsiyasi: 0 dan 1 gacha silliq o'zgaradi
+	private static class Glow {
+		private float value = 0;
+		private long last = System.nanoTime();
+
+		float update(boolean hovered) {
+			long now = System.nanoTime();
+			float seconds = Math.min((now - last) / 1_000_000_000f, 0.05f);
+			last = now;
+			value += ((hovered ? 1f : 0f) - value) * Math.min(1f, seconds * 12f);
+			return value;
+		}
+	}
+
+	// Ko'kdan (oddiy) binafshaga (hover) o'tadigan neon rang
+	private static int neon(float t, int alpha) {
+		int r = (int) Mth.lerp(t, 0, 200);
+		int g = (int) Mth.lerp(t, 220, 80);
+		int b = 255;
+		return (alpha << 24) | (r << 16) | (g << 8) | b;
+	}
+
+	// Yumaloq burchakdagi qatorning chetdan surilishi
+	private static int inset(int row, int height, int radius) {
+		int edge = Math.min(row, height - 1 - row);
+		if (edge >= radius) return 0;
+		double d = radius - edge - 0.5;
+		return radius - (int) Math.round(Math.sqrt(radius * radius - d * d));
+	}
+
+	private static void rounded(GuiGraphics graphics, int x, int y, int w, int h, int radius, int color) {
+		for (int row = 0; row < h; row++) {
+			int in = inset(row, h, radius);
+			graphics.fill(x + in, y + row, x + w - in, y + row + 1, color);
+		}
+	}
+
+	// Faqat chegara chizig'i (ichi shaffof qoladi)
+	private static void outline(GuiGraphics graphics, int x, int y, int w, int h, int radius, int color) {
+		for (int row = 0; row < h; row++) {
+			int in = inset(row, h, radius);
+			if (row == 0 || row == h - 1) {
+				graphics.fill(x + in, y + row, x + w - in, y + row + 1, color);
+				continue;
+			}
+			int next = Math.max(inset(row - 1, h, radius), inset(row + 1, h, radius));
+			int thick = Math.max(1, next - in);
+			graphics.fill(x + in, y + row, x + in + thick, y + row + 1, color);
+			graphics.fill(x + w - in - thick, y + row, x + w - in, y + row + 1, color);
+		}
+	}
+
+	// Shaffof shisha + neon yog'du
+	private static void glass(GuiGraphics graphics, int x, int y, int w, int h, float t) {
+		int radius = 5;
+		// Tashqi yog'du
+		outline(graphics, x - 2, y - 2, w + 4, h + 4, radius + 2, neon(t, (int) (12 + 40 * t)));
+		outline(graphics, x - 1, y - 1, w + 2, h + 2, radius + 1, neon(t, (int) (30 + 70 * t)));
+		// Shisha
+		rounded(graphics, x, y, w, h, radius, ((int) (0x50 + 0x30 * t) << 24) | 0x101828);
+		graphics.fill(x + radius, y + 1, x + w - radius, y + h / 2, ((int) (18 + 22 * t) << 24) | 0xFFFFFF);
+		// Neon chegara
+		outline(graphics, x, y, w, h, radius, neon(t, (int) (150 + 105 * t)));
+	}
+
+	private static class NeonButton extends AbstractWidget {
+		private final java.util.function.Consumer<NeonButton> action;
+		private final Glow glow = new Glow();
+
+		private NeonButton(int x, int y, int w, int h, Component text, java.util.function.Consumer<NeonButton> action) {
+			super(x, y, w, h, text);
+			this.action = action;
+		}
+
+		static Builder builder(Component text, java.util.function.Consumer<NeonButton> action) {
+			return new Builder(text, action);
+		}
+
+		static class Builder {
+			private final Component text;
+			private final java.util.function.Consumer<NeonButton> action;
+			private int x, y, w, h;
+
+			Builder(Component text, java.util.function.Consumer<NeonButton> action) {
+				this.text = text;
+				this.action = action;
+			}
+
+			Builder bounds(int x, int y, int w, int h) {
+				this.x = x;
+				this.y = y;
+				this.w = w;
+				this.h = h;
+				return this;
+			}
+
+			NeonButton build() {
+				return new NeonButton(x, y, w, h, text, action);
+			}
+		}
+
+		@Override
+		protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+			float t = glow.update(isHovered() || isFocused());
+			glass(graphics, getX(), getY(), getWidth(), getHeight(), t);
+			graphics.drawCenteredString(Minecraft.getInstance().font, getMessage(),
+					getX() + getWidth() / 2, getY() + (getHeight() - 8) / 2, 0xFFFFFFFF);
+		}
+
+		@Override
+		public void onClick(MouseButtonEvent event, boolean doubleClick) {
+			action.accept(this);
+		}
+
+		@Override
+		public boolean keyPressed(KeyEvent event) {
+			if (active && visible && (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_SPACE)) {
+				playDownSound(Minecraft.getInstance().getSoundManager());
+				action.accept(this);
+				return true;
+			}
+			return false;
+		}
+
+		@Override
+		protected void updateWidgetNarration(NarrationElementOutput output) {
+			defaultButtonNarrationText(output);
+		}
+	}
+
 	// Music sozlamalaridagi kabi suriladigan slayder
 	private static class IntSlider extends AbstractSliderButton {
+		private final Glow glow = new Glow();
+
 		private final String name;
 		private final int min;
 		private final int max;
@@ -732,6 +880,17 @@ public class ExampleModClient implements ClientModInitializer {
 
 		private int current() {
 			return min + (int) Math.round(value * (max - min));
+		}
+
+		@Override
+		public void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+			float t = glow.update(isHovered() || isFocused());
+			glass(graphics, getX(), getY(), getWidth(), getHeight(), t);
+			// Surgich
+			int knob = getX() + 3 + (int) (value * (getWidth() - 10));
+			rounded(graphics, knob, getY() + 3, 4, getHeight() - 6, 2, neon(t, 0xFF));
+			graphics.drawCenteredString(Minecraft.getInstance().font, getMessage(),
+					getX() + getWidth() / 2, getY() + (getHeight() - 8) / 2, 0xFFFFFFFF);
 		}
 
 		@Override
@@ -755,7 +914,7 @@ public class ExampleModClient implements ClientModInitializer {
 			int x = width / 2 - 100;
 			int y = height / 2 - 64;
 
-			addRenderableWidget(Button.builder(Component.literal("Stat: " + onOff(statOn)), button -> {
+			addRenderableWidget(NeonButton.builder(Component.literal("Stat: " + onOff(statOn)), button -> {
 				statOn = !statOn;
 				button.setMessage(Component.literal("Stat: " + onOff(statOn)));
 			}).bounds(x, y, 200, 20).build());
@@ -764,22 +923,22 @@ public class ExampleModClient implements ClientModInitializer {
 			addRenderableWidget(new IntSlider(x, y + 52, "Tezlik", 0, 100, speed, v -> speed = v));
 
 			// Mob va O'yinchilar tugmalari yonma-yon (ON/OFF)
-			addRenderableWidget(Button.builder(Component.literal("Mob: " + onOff(onMobs)), button -> {
+			addRenderableWidget(NeonButton.builder(Component.literal("Mob: " + onOff(onMobs)), button -> {
 				onMobs = !onMobs;
 				button.setMessage(Component.literal("Mob: " + onOff(onMobs)));
 			}).bounds(x, y + 78, 98, 20).build());
 
-			addRenderableWidget(Button.builder(Component.literal("O'yinchilar: " + onOff(onPlayers)), button -> {
+			addRenderableWidget(NeonButton.builder(Component.literal("O'yinchilar: " + onOff(onPlayers)), button -> {
 				onPlayers = !onPlayers;
 				button.setMessage(Component.literal("O'yinchilar: " + onOff(onPlayers)));
 			}).bounds(x + 102, y + 78, 98, 20).build());
 
-			addRenderableWidget(Button.builder(Component.literal("Serverda: " + onOff(onServer)), button -> {
+			addRenderableWidget(NeonButton.builder(Component.literal("Serverda: " + onOff(onServer)), button -> {
 				onServer = !onServer;
 				button.setMessage(Component.literal("Serverda: " + onOff(onServer)));
 			}).bounds(x, y + 104, 200, 20).build());
 
-			addRenderableWidget(Button.builder(Component.literal("Orqaga"),
+			addRenderableWidget(NeonButton.builder(Component.literal("Orqaga"),
 							button -> minecraft.setScreen(new HelperScreen()))
 					.bounds(x, y + 134, 200, 20).build());
 		}
