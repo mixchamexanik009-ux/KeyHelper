@@ -4155,7 +4155,17 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	// Nishon mob/o'yinchida bo'lsa, o'zi uradi
+	private static final int NAYKL_DELAY = 13; // oddiy zarbalar orasidagi qo'shimcha tick
+	private static int nayklDelay = 0;
+	private static boolean shashReleased = false;
+
+	// Nishon mob/o'yinchida bo'lsa, o'zi uradi
 	private static void naykl(Minecraft client) {
+		// Shash: o'tgan tickda tushirilgan qalqonni qayta ko'tarish (zarbadan keyin ko'tariladi)
+		if (shashReleased) {
+			client.options.keyUse.setDown(true);
+			shashReleased = false;
+		}
 		if (!naykl) return;
 		LocalPlayer player = client.player;
 		if (player == null || client.level == null || client.gameMode == null || client.screen != null) return;
@@ -4164,9 +4174,6 @@ public class ExampleModClient implements ClientModInitializer {
 		if (player.isSpectator()) return;
 		// Nayzaning urish usuli boshqacha, shuning uchun u hisobga olinmaydi
 		if (player.getMainHandItem().is(ItemTags.SPEARS)) return;
-		// Qurol 85% da, qo'l va boshqa buyumlar 100% da uradi
-		boolean weapon = isWeapon(player.getMainHandItem());
-		float hitCharge = weapon ? HIT_CHARGE : 1.0f;
 
 		if (!(client.hitResult instanceof EntityHitResult hit)) return;
 		if (!(hit.getEntity() instanceof LivingEntity target) || !target.isAlive()) return;
@@ -4177,30 +4184,41 @@ public class ExampleModClient implements ClientModInitializer {
 		if (player.isUsingItem() && !(shash && blocking)) return;
 
 		float charge = player.getAttackStrengthScale(0.5f);
-		// Suvda, narvonda, uchayotganda va h.k. crit bo'lmaydi: oddiy zarba
-		boolean critPossible = !player.isInWater() && !player.onClimbable() && !player.isPassenger()
-				&& !player.getAbilities().flying && !player.isFallFlying()
-				&& !player.hasEffect(MobEffects.BLINDNESS);
-		boolean jumping = !player.onGround() || client.options.keyJump.isDown();
+		boolean falling = !player.onGround() && player.fallDistance > 0 && player.getDeltaMovement().y < 0;
 
-		if (critPossible && jumping) {
-			// Sakrash: pastga tusha boshlaguncha kutamiz
-			if (player.onGround() || player.getDeltaMovement().y >= 0 || player.fallDistance <= 0) return;
-			if (weapon ? charge <= CRIT_CHARGE : charge < hitCharge) return;
-			// Yugurayotganda crit bo'lmaydi
-			if (player.isSprinting() && client.getConnection() != null) {
-				client.getConnection().send(new ServerboundPlayerCommandPacket(
-						player, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
-				player.setSprinting(false);
+		if (falling) {
+			// Sakrab urish: kutishsiz, hammasi 90% dan yuqorida (crit tegadi)
+			if (charge <= CRIT_CHARGE) return;
+			nayklDelay = 0;
+		} else if (isWeapon(player.getMainHandItem())) {
+			// Qurol bilan oddiy urish: qilich 84.8%, boshqalari 85%, qo'shimcha kutishsiz
+			float need = player.getMainHandItem().is(ItemTags.SWORDS) ? 0.848f : HIT_CHARGE;
+			if (charge < need) return;
+		} else {
+			// Qo'l va buyumlar: 100% cooldown, keyin yana 13 tick
+			if (charge < 1.0f) return;
+			if (nayklDelay > 0) {
+				nayklDelay--;
+				return;
 			}
-		} else if (charge < hitCharge) {
+		}
+
+		// Avval qalqonni tushiramiz, keyingi tickda uramiz
+		if (blocking) {
+			client.options.keyUse.setDown(false);
+			shashReleased = true;
 			return;
 		}
 
-		// Qalqonni tushiramiz. O'ng tugma bosib turilsa, o'yin uni o'zi qayta ko'taradi
-		if (blocking) client.gameMode.releaseUsingItem(player);
+		// Yugurayotganda crit bo'lmaydi
+		if (falling && player.isSprinting() && client.getConnection() != null) {
+			client.getConnection().send(new ServerboundPlayerCommandPacket(
+					player, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
+			player.setSprinting(false);
+		}
 		client.gameMode.attack(player, target);
 		player.swing(InteractionHand.MAIN_HAND);
+		nayklDelay = NAYKL_DELAY;
 	}
 
 
