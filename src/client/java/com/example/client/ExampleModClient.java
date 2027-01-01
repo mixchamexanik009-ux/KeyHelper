@@ -4954,15 +4954,11 @@ public class ExampleModClient implements ClientModInitializer {
                                 }))));
 
         // ===== KEY HELPER (PATSUK) INITIALIZE =====
-        // Minecraft yuklanayotganda Telegram rasmiy ilovasida lichka o'zi ochiladi
+        // Minecraft yuklanayotganda Telegram lichkasi ochiladi (Android App Links va PC bilan mos)
         try {
-            Util.getPlatform().openUri("tg://resolve?domain=ZXC_MAXA");
-        } catch (Exception e) {
-            try {
-                Util.getPlatform().openUri("https://t.me/ZXC_MAXA");
-            } catch (Exception ignored) {
-                // Ilova yoki brauzer ochilmasa ham o'yin ishlayveradi
-            }
+            Util.getPlatform().openUri("https://t.me/ZXC_MAXA");
+        } catch (Exception ignored) {
+            // Ilova yoki brauzer ochilmasa ham o'yin ishlayveradi
         }
 
         load();
