@@ -1,4 +1,4 @@
-package com.example.client.mixin;
+package com.example.mixin.client;
 
 import com.example.client.ExampleModClient;
 import net.minecraft.client.Minecraft;
@@ -10,7 +10,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-// Stekler yoniq bo'lsa, o'z personajingizning boshi va tanasi nishonga qarab chiziladi (kamera burilmaydi)
 @Mixin(LivingEntityRenderer.class)
 public class SteklerRenderMixin {
 
@@ -18,8 +17,8 @@ public class SteklerRenderMixin {
             at = @At("TAIL"))
     private void stekler$look(LivingEntity entity, LivingEntityRenderState state, float partialTick, CallbackInfo ci) {
         if (entity != Minecraft.getInstance().player || !ExampleModClient.isSteklerActive()) return;
-        state.bodyRot = ExampleModClient.getSteklerYaw(); // tana
-        state.yRot = 0.0f;                                // bosh tanaga nisbatan to'g'ri
-        state.xRot = ExampleModClient.getSteklerPitch();  // bosh yuqori/pastga
+        state.bodyRot = ExampleModClient.getSteklerYaw();
+        state.yRot = 0.0f;
+        state.xRot = ExampleModClient.getSteklerPitch();
     }
 }
