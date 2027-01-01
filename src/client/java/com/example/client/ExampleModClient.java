@@ -4066,6 +4066,8 @@ public class ExampleModClient implements ClientModInitializer {
 
 	// Naykl
 	private static boolean naykl = false;
+	private static boolean qolga = false;  // qo'l va qurollar uchun o'z cooldown sozlamasi
+	private static int qolgaCooldown = 100; // 0-100 %
 
 	// Stekler (kamera emas, faqat personaj qaraydi va uradi)
 	private static boolean stekler = false;
@@ -4186,7 +4188,10 @@ public class ExampleModClient implements ClientModInitializer {
 		float charge = player.getAttackStrengthScale(0.5f);
 		boolean falling = !player.onGround() && player.fallDistance > 0 && player.getDeltaMovement().y < 0;
 
-		if (falling) {
+		if (qolga) {
+			// Qo'lga ON: qo'l, buyum va qurollar (nayzadan tashqari) tanlangan foizda uradi
+			if (charge < qolgaCooldown / 100f) return;
+		} else if (falling) {
 			// Sakrab urish: kutishsiz, hammasi 90% dan yuqorida (crit tegadi)
 			if (charge <= CRIT_CHARGE) return;
 			nayklDelay = 0;
@@ -4690,6 +4695,12 @@ public class ExampleModClient implements ClientModInitializer {
 			statOn = Boolean.parseBoolean(p.getProperty("stat", "false"));
 			onServer = Boolean.parseBoolean(p.getProperty("server", "false"));
 			naykl = Boolean.parseBoolean(p.getProperty("naykl", "false"));
+			qolga = Boolean.parseBoolean(p.getProperty("qolga", "false"));
+			try {
+				qolgaCooldown = Mth.clamp(Integer.parseInt(p.getProperty("qolgaCooldown", "100")), 0, 100);
+			} catch (NumberFormatException e) {
+				System.err.println("Key Helper: cooldown sozlamasi noto'g'ri, standart qiymat olinadi");
+			}
 			stekler = Boolean.parseBoolean(p.getProperty("stekler", "false"));
 			targetEsp = Boolean.parseBoolean(p.getProperty("targetEsp", "false"));
 			shash = Boolean.parseBoolean(p.getProperty("shash", "false"));
@@ -4717,6 +4728,8 @@ public class ExampleModClient implements ClientModInitializer {
 		p.setProperty("stat", String.valueOf(statOn));
 		p.setProperty("server", String.valueOf(onServer));
 		p.setProperty("naykl", String.valueOf(naykl));
+		p.setProperty("qolga", String.valueOf(qolga));
+		p.setProperty("qolgaCooldown", String.valueOf(qolgaCooldown));
 		p.setProperty("stekler", String.valueOf(stekler));
 		p.setProperty("targetEsp", String.valueOf(targetEsp));
 		p.setProperty("shash", String.valueOf(shash));
@@ -4783,7 +4796,10 @@ public class ExampleModClient implements ClientModInitializer {
 			addRenderableWidget(NeonButton.builder(label("Naykl", naykl), button -> {
 				naykl = !naykl;
 				button.setMessage(label("Naykl", naykl));
-			}).bounds(6, 18, side, 20).build());
+			}).bounds(6, 18, side - 24, 20).build());
+			addRenderableWidget(NeonButton.builder(Component.literal("S"),
+							button -> minecraft.setScreen(new NayklScreen()))
+					.bounds(6 + side - 20, 18, 20, 20).build());
 			addRenderableWidget(NeonButton.builder(label("Shash", shash), button -> {
 				shash = !shash;
 				button.setMessage(label("Shash", shash));
@@ -5090,12 +5106,53 @@ public class ExampleModClient implements ClientModInitializer {
 
 		@Override
 		protected void updateMessage() {
-			setMessage(Component.literal(name + ": " + current()));
+			String suffix = name.equals("Cooldown") ? "%" : "";
+			setMessage(Component.literal(name + ": " + current() + suffix));
 		}
 
 		@Override
 		protected void applyValue() {
 			setter.accept(current());
+		}
+	}
+
+	// Naykl sozlamalari (S tugmasi)
+	private static class NayklScreen extends Screen {
+		NayklScreen() {
+			super(Component.literal("Naykl sozlamalari"));
+		}
+
+		@Override
+		protected void init() {
+			int x = width / 2 - 100;
+			int y = height / 2 - 40;
+
+			addRenderableWidget(NeonButton.builder(Component.literal("Qo'lga: " + onOff(qolga)), button -> {
+				qolga = !qolga;
+				button.setMessage(Component.literal("Qo'lga: " + onOff(qolga)));
+			}).bounds(x, y, 200, 20).build());
+
+			addRenderableWidget(new IntSlider(x, y + 26, "Cooldown", 0, 100, qolgaCooldown, v -> qolgaCooldown = v));
+
+			addRenderableWidget(NeonButton.builder(Component.literal("Orqaga"),
+							button -> minecraft.setScreen(new HelperScreen()))
+					.bounds(x, y + 56, 200, 20).build());
+		}
+
+		@Override
+		public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+			super.render(graphics, mouseX, mouseY, delta);
+			graphics.drawCenteredString(font, title, width / 2, height / 2 - 58, 0xFFFFFFFF);
+		}
+
+		@Override
+		public void removed() {
+			save();
+		}
+
+		@Override
+		public boolean isPauseScreen() {
+			return false;
 		}
 	}
 
