@@ -4076,6 +4076,19 @@ public class ExampleModClient implements ClientModInitializer {
 	private static float steklerPitch = 0f;
 	private static boolean steklerActive = false;
 
+	// SteklerRenderMixin uchun: personaj modeli qayerga qarashi kerak
+	public static boolean isSteklerActive() {
+		return stekler && steklerActive;
+	}
+
+	public static float getSteklerYaw() {
+		return steklerYaw;
+	}
+
+	public static float getSteklerPitch() {
+		return steklerPitch;
+	}
+
 	// Target ESP: nishondagi mob/o'yinchi haqida ma'lumot oynasi
 	private static boolean targetEsp = false;
 	private static boolean shash = false; // qalqon bilan urish (faqat Naykl ON bo'lsa)
@@ -4191,6 +4204,13 @@ public class ExampleModClient implements ClientModInitializer {
 		if (qolga) {
 			// Qo'lga ON: qo'l, buyum va qurollar (nayzadan tashqari) tanlangan foizda uradi
 			if (charge < qolgaCooldown / 100f) return;
+			boolean critPossible = !player.isInWater() && !player.onClimbable() && !player.isPassenger()
+					&& !player.getAbilities().flying && !player.isFallFlying()
+					&& !player.hasEffect(MobEffects.BLINDNESS);
+			// Sakraganda ko'tarilishda urmaydi: tushishni kutib, crit uradi
+			if (critPossible && (!player.onGround() || client.options.keyJump.isDown())) {
+				if (!falling || charge <= CRIT_CHARGE) return;
+			}
 		} else if (falling) {
 			// Sakrab urish: kutishsiz, hammasi 90% dan yuqorida (crit tegadi)
 			if (charge <= CRIT_CHARGE) return;
@@ -5335,7 +5355,9 @@ public class ExampleModClient implements ClientModInitializer {
                 }
             }
             if (!stuk(client)) {
-                if (!stekler(client)) naykl(client); // Stuk ishlayotganda Naykl va Stekler kutadi
+                // Stekler va Naykl alohida: Stekler yoniq bo'lsa, Naykl (va uning sozlamalari) aralashmaydi
+                stekler(client);
+                if (!stekler) naykl(client); // Stuk ishlayotganda ikkalasi ham kutadi
             }
             khTick(client);
         });
